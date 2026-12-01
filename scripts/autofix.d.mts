@@ -29,3 +29,6 @@ export declare const UNTOUCHABLE: string[];
 export declare const UNTOUCHABLE_PREFIXES: string[];
 export declare function forbidden(path: string): boolean;
 export declare function stripComments(line: string): string;
+
+/** The one line of a passing gate's output worth keeping (test totals, lock summary). */
+export declare function measurement(output: string): string | null;

@@ -249,10 +249,24 @@ function revertEverything() {
 
 function main() {
   const startedAt = new Date().toISOString();
-  const canApply = APPLY && treeIsClean();
+  const cleanAtStart = treeIsClean();
+  const canApply = APPLY && cleanAtStart;
   const report = {
     startedAt,
     mode: APPLY ? (canApply ? "apply" : "refused") : "diagnose",
+    /*
+     * What the run actually measured.
+     *
+     * The first real run of this engine was started while its own files were
+     * still being edited, and the gates therefore saw different trees: the lock
+     * gate reported a drift that the test gate, minutes later, no longer saw. A
+     * report that can be internally inconsistent without saying so is a report
+     * that misleads, and `--apply` already refuses a dirty tree for the same
+     * reason. In diagnose mode a dirty tree is allowed — it is the normal way to
+     * use it while working — so the report says so instead.
+     */
+    commit: git("rev-parse", "--short", "HEAD") || "unknown",
+    treeCleanAtStart: cleanAtStart,
     gates: [],
     repaired: [],
     forHumans: [],
@@ -275,6 +289,11 @@ function main() {
     const entry = { id: gate.id, label: gate.label, passed: first.ok, repairAttempted: false, repaired: false };
 
     if (first.ok) {
+      // A gate that passes still has something worth saying. "Tests passed"
+      // without a count cannot distinguish a full suite from a suite that
+      // silently stopped collecting files.
+      const measured = measurement(first.output);
+      if (measured !== null) entry.measured = measured;
       report.gates.push(entry);
       continue;
     }
@@ -359,6 +378,24 @@ function main() {
   return report.forHumans.length === 0 ? 0 : 1;
 }
 
+/**
+ * The one line of a passing gate's output worth keeping.
+ *
+ * Vitest prints its own totals; so does the lock extractor. Carrying them into
+ * the report means a green run still says how much green there was, which is
+ * the difference between "tests passed" and "102 files, 2050 tests passed".
+ */
+function measurement(output) {
+  const tests = output.match(/Tests\s+(\d+) passed \((\d+)\)/);
+  const files = output.match(/Test Files\s+(\d+) passed \((\d+)\)/);
+  if (tests !== null) {
+    return files !== null ? `${tests[1]} tests in ${files[1]} files` : `${tests[1]} tests`;
+  }
+  const inventory = output.match(/inventory unchanged — (.+)/);
+  if (inventory !== null) return inventory[1].trim();
+  return null;
+}
+
 function excerpt(output) {
   const lines = output
     .split("\n")
@@ -371,14 +408,19 @@ function markdown(report) {
   const out = [];
   out.push("## Automated repair run");
   out.push("");
-  out.push(`Mode: \`${report.mode}\` · started ${report.startedAt}`);
+  out.push(
+    `Mode: \`${report.mode}\` · commit \`${report.commit}\` · started ${report.startedAt}` +
+      (report.treeCleanAtStart ? "" : " · **working tree was dirty: gates may have seen different trees**"),
+  );
   out.push("");
   if (report.note) out.push(`> ${report.note}`, "");
   out.push("| Gate | Result |");
   out.push("|---|---|");
   for (const g of report.gates) {
     const result = g.passed
-      ? "passed"
+      ? g.measured
+        ? `passed — ${g.measured}`
+        : "passed"
       : g.repaired
         ? `repaired (${g.filesChanged?.length ?? 0} file(s))`
         : g.reverted
@@ -430,7 +472,17 @@ function emit(report) {
 }
 
 /* Exported for the tests, which assert the refusals rather than trusting them. */
-export { FORBIDDEN_IN_ADDED_LINES, GATES, UNTOUCHABLE, UNTOUCHABLE_PREFIXES, forbidden, judgeDiff, markdown, stripComments };
+export {
+  FORBIDDEN_IN_ADDED_LINES,
+  GATES,
+  UNTOUCHABLE,
+  UNTOUCHABLE_PREFIXES,
+  forbidden,
+  judgeDiff,
+  markdown,
+  measurement,
+  stripComments,
+};
 
 if (process.argv[1] !== undefined && import.meta.url === `file://${process.argv[1]}`) {
   process.exit(main());

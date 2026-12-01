@@ -8,6 +8,7 @@ import {
   UNTOUCHABLE,
   UNTOUCHABLE_PREFIXES,
   forbidden,
+  measurement,
   stripComments,
 } from "../scripts/autofix.mjs";
 import { GUARDED_FILES } from "../scripts/inventory.mjs";
@@ -166,6 +167,36 @@ describe("the diff a repair may never produce", () => {
     for (const rule of FORBIDDEN_IN_ADDED_LINES) {
       expect(rule.why.length, `${rule.id} needs a reason`).toBeGreaterThan(10);
     }
+  });
+});
+
+describe("a passing gate still says how much passed", () => {
+  it("carries the suite totals into the report", () => {
+    /*
+     * "Tests passed" cannot distinguish a full suite from a suite that silently
+     * stopped collecting files — which is the failure the inventory lock exists
+     * to catch, and the engine should not be blind to it either.
+     */
+    expect(measurement("  Test Files  102 passed (102)\n       Tests  2050 passed (2050)")).toBe(
+      "2050 tests in 102 files",
+    );
+  });
+
+  it("carries the inventory summary too", () => {
+    expect(measurement("inventory unchanged \u2014 69 tables, 128 routes")).toBe("69 tables, 128 routes");
+  });
+
+  it("says nothing when there is nothing to say", () => {
+    expect(measurement("Build succeeded")).toBeNull();
+  });
+
+  it("states the commit and whether the tree was dirty", () => {
+    // The engine's own first run was started mid-edit, so its lock gate
+    // reported a drift the test gate no longer saw. A report that can be
+    // internally inconsistent has to say so.
+    const engine = readFileSync(new URL("../scripts/autofix.mjs", import.meta.url), "utf8");
+    expect(engine).toContain("treeCleanAtStart");
+    expect(engine).toContain("gates may have seen different trees");
   });
 });
 
