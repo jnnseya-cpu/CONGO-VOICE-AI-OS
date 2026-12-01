@@ -173,6 +173,22 @@ function stripComments(line) {
 
 /* ── Running things ───────────────────────────────────────────────────────── */
 
+/**
+ * Terminal colour codes, removed.
+ *
+ * Found by running the engine and getting "Tests | passed" with no count on a
+ * suite of two thousand. `CI=1` makes vitest force colour *on* — several CI
+ * systems render it — and `FORCE_COLOR=0` does not override that, so the
+ * summary line arrives as
+ *
+ *   \x1b[2m      Tests \x1b[22m \x1b[1m\x1b[32m2050 passed\x1b[39m…
+ *
+ * in which "Tests  2050 passed (2050)" is not a substring at all. Stripping
+ * here rather than in the one regex that noticed also fixes the excerpts: a
+ * failure quoted into a GitHub issue was arriving full of escape sequences.
+ */
+const stripAnsi = (text) => text.replace(/\u001B\[[0-9;]*m/g, "");
+
 function run(command, { allowFailure = false } = {}) {
   const [bin, ...rest] = command;
   try {
@@ -180,16 +196,16 @@ function run(command, { allowFailure = false } = {}) {
       cwd: ROOT,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
-      env: { ...process.env, CI: "1", FORCE_COLOR: "0" },
+      env: { ...process.env, CI: "1", FORCE_COLOR: "0", NO_COLOR: "1" },
       maxBuffer: 64 * 1024 * 1024,
     });
-    return { ok: true, output: stdout };
+    return { ok: true, output: stripAnsi(stdout) };
   } catch (err) {
     if (!allowFailure) {
       /* fall through: a gate failing is data, not an exception */
     }
     const output = `${err.stdout ?? ""}${err.stderr ?? ""}` || String(err.message ?? err);
-    return { ok: false, output };
+    return { ok: false, output: stripAnsi(output) };
   }
 }
 
@@ -481,6 +497,7 @@ export {
   judgeDiff,
   markdown,
   measurement,
+  stripAnsi,
   stripComments,
 };
 

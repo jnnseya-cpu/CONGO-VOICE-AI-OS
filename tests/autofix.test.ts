@@ -9,6 +9,7 @@ import {
   UNTOUCHABLE_PREFIXES,
   forbidden,
   measurement,
+  stripAnsi,
   stripComments,
 } from "../scripts/autofix.mjs";
 import { GUARDED_FILES } from "../scripts/inventory.mjs";
@@ -188,6 +189,29 @@ describe("a passing gate still says how much passed", () => {
 
   it("says nothing when there is nothing to say", () => {
     expect(measurement("Build succeeded")).toBeNull();
+  });
+
+  it("reads the totals through the colour codes the runner emits", () => {
+    /*
+     * The real reason the first clean run reported "Tests | passed" with no
+     * count on a suite of two thousand. `CI=1` makes vitest force colour on and
+     * `FORCE_COLOR=0` does not override it, so the summary arrives wrapped in
+     * escape sequences and the literal text is not a substring at all.
+     */
+    const coloured =
+      "\u001b[2m Test Files \u001b[22m \u001b[1m\u001b[32m102 passed\u001b[39m\u001b[22m\u001b[90m (102)\u001b[39m\n" +
+      "\u001b[2m      Tests \u001b[22m \u001b[1m\u001b[32m2050 passed\u001b[39m\u001b[22m\u001b[90m (2050)\u001b[39m";
+    expect(measurement(coloured), "unstripped output must not parse by accident").toBeNull();
+    expect(measurement(stripAnsi(coloured))).toBe("2050 tests in 102 files");
+  });
+
+  it("strips the codes before an excerpt reaches a GitHub issue", () => {
+    // The same defect made every quoted failure unreadable in the tracking
+    // issue, which is the one place a person goes to read it.
+    expect(stripAnsi("\u001b[31mFAIL\u001b[39m tests/thing.test.ts")).toBe("FAIL tests/thing.test.ts");
+    const engine = readFileSync(new URL("../scripts/autofix.mjs", import.meta.url), "utf8");
+    expect(engine).toMatch(/output: stripAnsi\(stdout\)/);
+    expect(engine).toMatch(/output: stripAnsi\(output\)/);
   });
 
   it("states the commit and whether the tree was dirty", () => {

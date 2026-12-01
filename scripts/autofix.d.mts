@@ -32,3 +32,6 @@ export declare function stripComments(line: string): string;
 
 /** The one line of a passing gate's output worth keeping (test totals, lock summary). */
 export declare function measurement(output: string): string | null;
+
+/** Terminal colour codes removed, so a summary line and an excerpt are both readable. */
+export declare function stripAnsi(text: string): string;
