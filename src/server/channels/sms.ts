@@ -170,16 +170,29 @@ export async function sendSms(input: SendSmsInput): Promise<SendSmsResult> {
 }
 
 /** Marks a notification delivered from a provider delivery report. */
+const DELIVERED_STATUSES = ["success", "delivered", "sent", "dlr_success"];
+const FAILED_STATUSES = ["failed", "rejected", "undelivered", "expired"];
+
 export async function recordDeliveryReport(providerMessageId: string, status: string): Promise<boolean> {
   const db = await getDb();
-  const delivered = ["success", "delivered", "sent", "dlr_success"].includes(status.toLowerCase());
-  const failed = ["failed", "rejected", "undelivered", "expired"].includes(status.toLowerCase());
+  const normalised = status.toLowerCase();
+  const delivered = DELIVERED_STATUSES.includes(normalised);
+  const failed = FAILED_STATUSES.includes(normalised);
   const rows = await db
     .update(schema.notifications)
     .set({
       deliveredAt: delivered ? new Date() : null,
       status: delivered ? "sent" : failed ? "failed" : "queued",
-      failureReason: failed ? status.slice(0, 240) : null,
+      /*
+       * The recognised word, never the caller's string.
+       *
+       * This arrives from a public webhook, and storing what it sends would put
+       * 240 characters of somebody else's text into an operational record that
+       * administrators read. The status has already been matched against a
+       * closed vocabulary two lines up; that word is the whole of the
+       * information, so it is what gets stored.
+       */
+      failureReason: failed ? normalised : null,
     })
     .where(eq(schema.notifications.providerMessageId, providerMessageId))
     .returning();

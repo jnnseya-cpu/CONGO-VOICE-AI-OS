@@ -79,7 +79,16 @@ why it blocks, and what resumes the moment it arrives.
     email channel Google has not verified delivers nothing silently, which is
     worse than no channel; the script says so and the verification is a human
     step.
-14. **The Cloud SQL restore drill and the rollback drill**
+14. **Set `SMS_DLR_TOKEN` before the SMS channel goes live.**
+    Needed: a random secret, set in the environment and appended to the delivery-
+    report callback URL configured at the provider:
+    `https://<host>/api/hooks/sms/dlr?token=<secret>`.
+    Why it blocks: in production the endpoint refuses an unsigned report when no
+    secret is set, which is the correct failure direction but means delivery
+    receipts from Africa's Talking will be discarded until it is configured.
+    Twilio needs nothing — its reports are verified by signature. Nothing is
+    silently lost either way: a refused report is logged. See D-10.
+15. **The Cloud SQL restore drill and the rollback drill**
     (`scripts/dr-drill.sh`, `scripts/rollback.sh --drill`). Both need the project;
     neither has ever run. What has now been proven without it: the drill's
     verification SQL runs clean against PostgreSQL 16.15 and the real migration,
@@ -92,13 +101,13 @@ why it blocks, and what resumes the moment it arrives.
 
 ## Decisions only the programme owner can make
 
-15. **The citizen-facing slogan.** The English brand line has been removed from
+16. **The citizen-facing slogan.** The English brand line has been removed from
     the two citizen surfaces and replaced with the localised promise sentence
     that already existed in all five languages. Whether the programme wants a
     localised slogan of its own, and in whose words, is a branding decision.
-16. **Whether a field role should read cases outside its own territory**, and
+17. **Whether a field role should read cases outside its own territory**, and
     whether a partner organisation should be able to download another
     organisation's report. Both are recorded in `docs/SECURITY.md` §7; both are
     product decisions with real operational cost either way.
-17. **Legal sign-off** on the terms, privacy notice, cookie wording and refund or
+18. **Legal sign-off** on the terms, privacy notice, cookie wording and refund or
     liability language for the target regions.

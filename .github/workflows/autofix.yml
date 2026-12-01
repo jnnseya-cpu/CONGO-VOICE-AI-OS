@@ -1,0 +1,178 @@
+# Automated issue and bug fixing.
+#
+# Runs the same gates CI runs, repairs what can be repaired without weakening
+# anything, and files what cannot. A repair becomes a pull request; it never
+# reaches a branch unreviewed.
+#
+# ── Why the triggers are so narrow ─────────────────────────────────────────
+#
+# A workflow that has write access and runs code from a pull request is a
+# supply-chain compromise waiting to happen. `pull_request_target` runs the base
+# workflow against a fork's code *with this repository's secrets and write
+# token*, so anybody who can open a pull request can run commands as the
+# repository. `workflow_run` has the same shape. Neither is used here, and
+# tests/autofix.test.ts fails if either appears.
+#
+# So this fires on a schedule and by hand. It reads only the repository's own
+# committed code, and the token it holds can open a pull request and an issue —
+# nothing else.
+name: Autofix
+
+on:
+  schedule:
+    # 04:17 UTC daily. Off the hour because every scheduler fires on the hour.
+    - cron: "17 4 * * *"
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: "Apply the repairs that are allowed (otherwise diagnose only)"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: autofix
+  cancel-in-progress: false
+
+jobs:
+  repair:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      # Enough to push the repair branch and open the pull request and issue.
+      # Not enough to merge anything, and no packages, deployments or actions.
+      contents: write
+      pull-requests: write
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The engine refuses to apply anything unless the tree is clean, and
+          # it needs real history to branch from.
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install from the lockfile
+        run: npm ci
+
+      - name: Diagnose, and repair what may be repaired
+        id: autofix
+        # Exit 1 means something is waiting on a person, which is a finding
+        # rather than a crash: the run must continue so the issue gets filed.
+        run: |
+          set +e
+          node scripts/autofix.mjs ${{ (github.event_name == 'schedule' || inputs.apply) && '--apply' || '' }} \
+            --summary=autofix-summary.md
+          echo "exit=$?" >> "$GITHUB_OUTPUT"
+          set -e
+          node scripts/autofix.mjs --json > autofix-report.json 2>/dev/null || true
+
+      - name: Show the report in the run summary
+        if: always()
+        run: cat autofix-summary.md >> "$GITHUB_STEP_SUMMARY" || true
+
+      - name: Did anything change?
+        id: diff
+        run: |
+          # The engine's own artefacts are not part of the repair.
+          rm -f autofix-report.json
+          if [ -n "$(git status --porcelain -- . ':!autofix-summary.md')" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Re-run the full gate on the repaired tree
+        if: steps.diff.outputs.changed == 'true'
+        # A repair that clears its own gate but breaks another is worse than the
+        # defect. Nothing is proposed until the whole gate is green.
+        run: |
+          npm run typecheck
+          npm run lint
+          npm run lock:check
+          npm test
+
+      - name: Open a pull request with the repair
+        if: steps.diff.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          BRANCH="autofix/$(date -u +%Y%m%d-%H%M)"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$BRANCH"
+          git add -- . ':!autofix-summary.md'
+          git commit -F - <<'MSG'
+          Apply the automated repairs the engine is allowed to make
+
+          Produced by scripts/autofix.mjs. Every change here was made by a
+          repair on its allowlist (eslint --fix, npm audit fix without
+          --force), and the resulting diff was read back and would have been
+          reverted in full had it introduced a suppression, a skipped test, a
+          lowered threshold, or an edit to the deterministic safety layer.
+
+          The whole gate — types, lint, inventory lock, tests — is green on
+          this tree. Review it as you would any change: an automated repair is
+          a proposal, not an authority.
+          MSG
+          git push -u origin "$BRANCH"
+          gh api "repos/${GITHUB_REPOSITORY}/pulls" \
+            --method POST \
+            --field title="Automated repair $(date -u +%Y-%m-%d)" \
+            --field head="$BRANCH" \
+            --field base="${GITHUB_REF_NAME}" \
+            --field body="$(cat autofix-summary.md)
+
+          ---
+          _Generated by [Claude Code](https://claude.ai/code)_"
+
+      - name: File or update the one tracking issue for what needs a person
+        if: steps.autofix.outputs.exit == '1'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TITLE="Autofix: defects that need a person"
+          BODY="$(cat autofix-summary.md)
+
+          This issue is reopened and rewritten by each run rather than
+          duplicated, so its history is the history of what has been stuck.
+
+          ---
+          _Generated by [Claude Code](https://claude.ai/code)_"
+          EXISTING="$(gh api "repos/${GITHUB_REPOSITORY}/issues?state=all&per_page=100" \
+            --jq "[.[] | select(.title == \"$TITLE\") | .number] | first // empty")"
+          if [ -n "$EXISTING" ]; then
+            gh api "repos/${GITHUB_REPOSITORY}/issues/${EXISTING}" --method PATCH \
+              --field state=open --field body="$BODY"
+          else
+            gh api "repos/${GITHUB_REPOSITORY}/issues" --method POST \
+              --field title="$TITLE" --field body="$BODY"
+          fi
+
+      - name: Close the tracking issue when nothing is stuck
+        if: steps.autofix.outputs.exit == '0'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TITLE="Autofix: defects that need a person"
+          EXISTING="$(gh api "repos/${GITHUB_REPOSITORY}/issues?state=open&per_page=100" \
+            --jq "[.[] | select(.title == \"$TITLE\") | .number] | first // empty")"
+          if [ -n "$EXISTING" ]; then
+            gh api "repos/${GITHUB_REPOSITORY}/issues/${EXISTING}" --method PATCH --field state=closed
+          fi
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: autofix-report
+          path: autofix-summary.md
+          if-no-files-found: ignore

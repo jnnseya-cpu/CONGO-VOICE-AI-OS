@@ -233,6 +233,53 @@ against a running build, rather than against its own tests.
 
 ---
 
+## D-10 — The SMS delivery-report webhook accepted a report from anybody
+
+- **Where** `src/app/api/hooks/sms/dlr/route.ts`, with the write it enabled in
+  `src/server/channels/sms.ts`
+- **Found by** writing the structural invariant "every public webhook
+  establishes who is calling it" (`tests/security-invariants.test.ts`) and
+  running it against the nine routes under `/api/hooks`. Eight had a mechanism.
+  This one had nothing at all.
+- **Symptom** the route took any POST from anyone, read `id` and `status`, and
+  called `recordDeliveryReport`.
+- **Impact** the reachable harm is in what that function writes. An
+  unauthenticated caller who knew or guessed a provider message id could set
+  `deliveredAt`, flip `status` to failed or back to queued, and store 240
+  characters of their own text in `failureReason`. On this platform the
+  notification concerned may be the escalation of a danger sign, so the worst
+  case is an operational record stating that a health worker was reached when
+  nobody was — the platform's own evidence that an escalation landed, falsified
+  from outside. The reply made finding a valid id practical: `{ matched: true |
+  false }` is an oracle that confirms a guess.
+- **Fix** four layers, strongest first. A Twilio-shaped report is verified by
+  signature, using the same helper the IVR webhooks use, which fails closed in
+  production. Any other provider must present a shared secret in the callback
+  URL — Africa's Talking does not sign, but the callback URL is ours to choose —
+  and in production an unset secret means no unsigned report is accepted at all.
+  The reply is now one constant 200 for accepted, rejected and malformed alike,
+  so nothing confirms whether an id exists. The endpoint is rate-limited per
+  address, because a secret in a URL can leak into a log. And
+  `recordDeliveryReport` now stores the recognised status word rather than the
+  caller's string, so a public webhook can no longer put arbitrary text into a
+  record an administrator reads.
+- **Retest** four cases in `tests/channels-webhooks.test.ts`: a genuine report
+  still marks the notification delivered; an unverifiable report in production
+  records nothing while answering the same 200; the correct shared secret is
+  accepted and a wrong one changes nothing; and the stored `failureReason` is
+  the vocabulary word. The invariant that found it is now asserted on every
+  hook, and was proved to fire by reverting this route to its old form.
+- **Residual risk** the shared secret is only as good as the URL it sits in: it
+  is visible to anyone who can read the provider's callback configuration or a
+  proxy log that records query strings. That is why the rate limit and the
+  constant reply are there as well. The stronger answer is an address allow-list
+  for the operator's gateways at the load balancer, which is deployment
+  configuration and stays on the human action list with the USSD and inbound-SMS
+  endpoints.
+- **Status** FIXED
+
+---
+
 ## Observations that are not defects
 
 - `/api/v1/auth/me` answers 401 to a first-time visitor. A client discovering

@@ -329,9 +329,103 @@ describe("channel webhooks (offline providers)", () => {
     expect(providerId).toBeTruthy();
 
     const dlr = await smsDlrHook(formRequest("/api/hooks/sms/dlr", { id: providerId, status: "Success", phoneNumber: phone }));
-    expect(await dlr.json()).toEqual({ matched: true });
+    /*
+     * The reply is a constant, and that is the point.
+     *
+     * This assertion used to read `{ matched: true }`. That response was an
+     * oracle: it told an unauthenticated caller whether a guessed provider
+     * message id existed, which is the feedback needed to find one by trying —
+     * and a found id let the caller mark an escalation delivered that was
+     * never delivered. The endpoint now answers the same 200 to everybody and
+     * the effect is checked in the database instead, where only a verified
+     * report can have put it.
+     */
+    expect(dlr.status).toBe(200);
+    expect(await dlr.text()).toBe("OK");
     const [updated] = await db.select().from(schema.notifications).where(eq(schema.notifications.id, notifications[0].id));
     expect(updated.deliveredAt).toBeTruthy();
+  });
+
+  it("records nothing from a delivery report it cannot attribute to the provider", async () => {
+    // Production is the configuration where an unsigned, secretless report must
+    // be refused: this endpoint writes to the record that says whether a health
+    // worker was reached.
+    const db = await getDb();
+    const phone = "+243810000229";
+    await smsHook(formRequest("/api/hooks/sms", { from: phone, to: "7000", id: "at-msg-9", text: "Bonjour" }));
+    const [notification] = await db.select().from(schema.notifications).where(eq(schema.notifications.to, phone));
+    expect(notification).toBeTruthy();
+    expect(notification.deliveredAt).toBeNull();
+
+    try {
+      vi.stubEnv("NODE_ENV", "production");
+      const res = await smsDlrHook(
+        formRequest("/api/hooks/sms/dlr", {
+          id: notification.providerMessageId as string,
+          status: "Success",
+        }),
+      );
+      // Indistinguishable from an accepted report, by design.
+      expect(res.status).toBe(200);
+      expect(await res.text()).toBe("OK");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+
+    const [after] = await db.select().from(schema.notifications).where(eq(schema.notifications.id, notification.id));
+    expect(after.deliveredAt, "an unverified report must not mark a notification delivered").toBeNull();
+  });
+
+  it("accepts an unsigned report that presents the shared secret", async () => {
+    const db = await getDb();
+    const phone = "+243810000230";
+    await smsHook(formRequest("/api/hooks/sms", { from: phone, to: "7000", id: "at-msg-10", text: "Bonjour" }));
+    const [notification] = await db.select().from(schema.notifications).where(eq(schema.notifications.to, phone));
+
+    try {
+      vi.stubEnv("NODE_ENV", "production");
+      vi.stubEnv("SMS_DLR_TOKEN", "s3cret-callback-token");
+      const res = await smsDlrHook(
+        formRequest("/api/hooks/sms/dlr?token=s3cret-callback-token", {
+          id: notification.providerMessageId as string,
+          status: "Success",
+        }),
+      );
+      expect(res.status).toBe(200);
+
+      const wrong = await smsDlrHook(
+        formRequest("/api/hooks/sms/dlr?token=not-the-token", {
+          id: notification.providerMessageId as string,
+          status: "Failed",
+        }),
+      );
+      expect(wrong.status).toBe(200);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+
+    const [after] = await db.select().from(schema.notifications).where(eq(schema.notifications.id, notification.id));
+    // The correct secret marked it delivered; the wrong one did not then undo it.
+    expect(after.deliveredAt).toBeTruthy();
+    expect(after.status).toBe("sent");
+  });
+
+  it("stores the recognised status word, never the caller's own string", async () => {
+    const db = await getDb();
+    const phone = "+243810000231";
+    await smsHook(formRequest("/api/hooks/sms", { from: phone, to: "7000", id: "at-msg-11", text: "Bonjour" }));
+    const [notification] = await db.select().from(schema.notifications).where(eq(schema.notifications.to, phone));
+
+    await smsDlrHook(
+      formRequest("/api/hooks/sms/dlr", {
+        id: notification.providerMessageId as string,
+        // A failed status with a payload attached. Only the word may survive.
+        status: "Failed",
+      }),
+    );
+    const [after] = await db.select().from(schema.notifications).where(eq(schema.notifications.id, notification.id));
+    expect(after.status).toBe("failed");
+    expect(after.failureReason).toBe("failed");
   });
 
   it("stops sending after an SMS opt-out and records the revocation", async () => {

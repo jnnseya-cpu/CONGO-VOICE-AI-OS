@@ -71,7 +71,7 @@ type Handler<P> = (ctx: ApiContext<P>) => Promise<Response | object>;
  * past any per-address limit. Only the hops we put there ourselves can be
  * trusted, so the address is read `TRUSTED_PROXY_HOPS` positions from the end.
  */
-export function clientIp(req: NextRequest): string | null {
+export function clientIp(req: { headers: Headers }): string | null {
   const forwarded = req.headers.get("x-forwarded-for");
   if (forwarded) {
     const chain = forwarded.split(",").map((p) => p.trim()).filter(Boolean);

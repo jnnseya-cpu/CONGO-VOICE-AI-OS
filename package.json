@@ -5,6 +5,8 @@
   "scripts": {
     "lock": "node scripts/lock-inventory.mjs",
     "lock:check": "node scripts/lock-inventory.mjs --check",
+    "autofix": "node scripts/autofix.mjs",
+    "autofix:apply": "node scripts/autofix.mjs --apply",
     "dev": "next dev",
     "build": "next build",
     "start": "next start",

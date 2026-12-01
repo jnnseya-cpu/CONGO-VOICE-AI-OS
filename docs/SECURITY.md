@@ -141,6 +141,21 @@ a migration with both keys available, never as a config change.
     digest of the number. The limit is far above human speed and well below the
     rate at which an unlimited public endpoint would spend the programme's
     budget on model calls and outbound messages.
+  - The **delivery-report** endpoint is verified by signature where the provider
+    signs and by a shared secret in the callback URL where it does not, and
+    refuses an unverifiable report in production. It had neither until
+    2026-12-01; see §7 and `launch-audit/defects.md` D-10 for what that allowed.
+- **The content security policy carries one weakness on purpose, and it is
+  `script-src 'unsafe-inline'`.** The framework inlines its bootstrap scripts,
+  and removing the directive means threading a per-request nonce through the App
+  Router's streamed rendering. Until that is done, an injected inline script
+  would execute. What stands behind it: `unsafe-eval` is absent, so a string
+  cannot become code; `object-src 'none'` and `base-uri 'self'` close the two
+  classic rewrite paths; `frame-ancestors 'none'` denies framing; and
+  `form-action 'self'` means an injected form cannot post a citizen's answers
+  to somebody else's host. `tests/security-invariants.test.ts` asserts each of
+  those, and asserts this paragraph still exists — a weakness that is written
+  down is a weakness somebody can decide about.
 
 ## 5. What is recorded
 
@@ -196,15 +211,68 @@ and each has a real cost either way.
   does not establish who is calling. The remaining mitigation is an address
   allow-list for the operator's gateways at the load balancer, which is
   deployment configuration rather than code.
+- ~~The SMS delivery-report webhook accepted a report from anybody.~~
+  **Closed.** It was the one public endpoint with no provenance check at all,
+  and `recordDeliveryReport` let whoever reached it set a notification's
+  `deliveredAt`, flip its status, or store 240 characters of their own text in
+  `failureReason`. The notification in question may be the escalation of a
+  danger sign, so the reachable harm was a record saying a health worker had
+  been reached when nobody had. Its `{ matched }` reply was also an oracle for
+  finding a valid provider message id by guessing. It now verifies a Twilio
+  signature or a shared secret in the callback URL, fails closed in production,
+  answers one constant 200 to everybody, rate-limits per address, and stores
+  only the recognised status word. Recorded as D-10; four cases in
+  `tests/channels-webhooks.test.ts` pin it.
 - **No intrusion detection.** Failed sign-ins and refused permissions are
-  logged and countable, but nothing watches them in real time.
+  logged and countable, but nothing watches them in real time. The structural
+  half of this is now continuously asserted instead —
+  `tests/security-invariants.test.ts` fails the build if a route loses its
+  wrapper, a webhook loses its provenance check, a privileged write loses its
+  step-up, a suppression appears in server code, or the policy gains
+  `unsafe-eval` — but assertion at build time is not detection at run time, and
+  the gap is real.
 - **No secret rotation procedure** is written down for the session secret or
   the data key.
 - **Four moderate advisories** remain in `@esbuild-kit`, reached only through
   `drizzle-kit`, a development dependency. The production dependency tree
   reports none.
 
-## 8. Verifying a deployment
+## 8. The automated repair engine, and why it is the smallest tool here
+
+`scripts/autofix.mjs` runs the same gates CI runs, repairs what can be repaired
+without weakening anything, and files what cannot. It is treated as a security
+component rather than a convenience, for two reasons.
+
+**An automated fixer is the cheapest route to a weakened platform.** Every gate
+can be made to pass by removing it: `any` silences the type checker, a disable
+comment silences a lint rule, `.skip` silences a test, `npm run lock` silences
+the drift the lock exists to report. Each looks like a fix in a green pipeline.
+So the engine holds a two-item allowlist of repairs that cannot change
+behaviour — `eslint --fix`, and `npm audit fix` without `--force` — and after
+running one it **reads back the diff it produced** and reverts the whole thing
+if the diff touches a guarded file or adds a suppression, a skipped test or a
+disabled check. The guarantee does not rest on eslint behaving or on npm picking
+a safe version; it rests on inspecting the result. The type checker, the tests,
+the migration check and the inventory lock have no automated repair at all: a
+failure in any of them is a defect, and a defect needs a person.
+
+**A workflow with write access that runs code from a pull request is a
+supply-chain compromise.** `pull_request_target` executes the base workflow
+against a fork's code with the repository's secrets and write token, which means
+anyone who can open a pull request can run commands as the repository;
+`workflow_run` has the same shape. `.github/workflows/autofix.yml` uses neither,
+fires only on a schedule and by hand, and holds `contents: write`,
+`pull-requests: write` and `issues: write` — enough to propose, not enough to
+merge. Every repair arrives as a pull request for a human to read.
+`tests/autofix.test.ts` asserts all of it, including the absence of those two
+triggers.
+
+What it does not do: find security defects. It runs the gates. The scanning is
+CodeQL, gitleaks, Trivy and `npm audit` in `.github/workflows/security.yml`, and
+the structural invariants in `tests/security-invariants.test.ts`. None of them
+replaces the penetration test that §6 still lists as not done.
+
+## 9. Verifying a deployment
 
 `node scripts/smoke.mjs https://host` drives a running server the way a
 citizen, a health worker and an attacker each would: it checks the probes and

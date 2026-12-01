@@ -759,6 +759,7 @@
       "agri-routes.test.ts",
       "agri-tools.test.ts",
       "authz-adversarial.test.ts",
+      "autofix.test.ts",
       "blog-engine.test.ts",
       "blog-seo.test.ts",
       "bootstrap-admin.test.ts",
@@ -831,6 +832,7 @@
       "runtime-dependencies.test.ts",
       "scheduler-auth.test.ts",
       "schema-bootstrap.test.ts",
+      "security-invariants.test.ts",
       "security.test.ts",
       "service-worker.test.ts",
       "site-contact.test.ts",
@@ -851,12 +853,14 @@
       "upload-hostile.test.ts",
       "zz-pilot.test.ts"
     ],
-    "fileCount": 100
+    "fileCount": 102
   },
   "scripts": {
     "files": [
       "a11y.mjs",
       "alerts.sh",
+      "autofix.d.mts",
+      "autofix.mjs",
       "build-requirements-matrix.py",
       "build-residency-doc.mjs",
       "check-migrations.mjs",
@@ -895,6 +899,8 @@
     ],
     "npm": [
       "a11y",
+      "autofix",
+      "autofix:apply",
       "build",
       "check:standalone",
       "crawl",
