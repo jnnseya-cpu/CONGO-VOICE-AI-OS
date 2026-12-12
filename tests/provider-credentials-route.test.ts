@@ -42,7 +42,23 @@ async function satisfyStepUp(role: Role) {
   resetRateLimits();
   const db = await getDb();
   const secret = generateSecret();
-  await db.update(schema.users).set({ mfaSecret: secret, mfaEnabled: true }).where(eq(schema.users.id, ids[role]));
+  /*
+   * `preferences` is cleared along with the secret, and that is not incidental.
+   *
+   * A TOTP code is now spent once: the counter it matched is recorded, and a
+   * code presented again inside its ninety-second window is refused as the
+   * replay it is. This helper steps up several times in a row, well inside one
+   * thirty-second window, so without clearing the record the second call
+   * presents the same counter and is correctly rejected with a 401 — which is
+   * the platform behaving properly and the harness asking for the impossible.
+   *
+   * Clearing it is the harness standing in for "a later window". The replay
+   * refusal itself is covered in tests/vulnerabilities.test.ts (V-05).
+   */
+  await db
+    .update(schema.users)
+    .set({ mfaSecret: secret, mfaEnabled: true, preferences: {} })
+    .where(eq(schema.users.id, ids[role]));
   const { POST: verify } = await import("@/app/api/v1/auth/mfa/verify/route");
   const res = await verify(req("POST", "/api/v1/auth/mfa/verify", { as: role, body: { code: totp(secret) } }));
   expect(res.status).toBe(200);
