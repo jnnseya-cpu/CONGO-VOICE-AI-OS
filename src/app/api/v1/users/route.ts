@@ -1,6 +1,7 @@
 import { desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { handle, paging } from "@server/core/api";
+import { requireStepUp } from "@server/core/mfa";
 import { hashPin } from "@server/core/auth";
 import { isWeakPin } from "@server/core/lockout";
 import { audit } from "@server/core/audit";
@@ -39,13 +40,23 @@ const Create = z.object({
 });
 
 export const POST = handle({ permission: "user:manage" }, async ({ db, user, json, ip }) => {
+  /*
+   * Creating an account is the persistence move.
+   *
+   * Setting a vendor API key already asked for the second factor; minting an
+   * administrator did not, which was the wrong way round. An attacker riding a
+   * hijacked administrator session does not need the keys — they need a second
+   * administrator with a PIN they chose, which survives the first account being
+   * suspended and its sessions revoked. This is the door that has to ask.
+   */
+  await requireStepUp(user);
   const body = await json(Create);
   if (isWeakPin(body.pin)) throw badRequest("Ce code PIN est trop courant. Choisissez-en un autre.");
   const [exists] = await db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.phoneIndex, phoneLookup(body.phone)));
   if (exists) throw badRequest("Ce numéro est déjà enregistré");
   const [created] = await db
     .insert(schema.users)
-    .values({ ...phoneColumns(body.phone), pinHash: hashPin(body.pin), name: body.name, role: body.role, languagePreference: body.language, province: body.province, territory: body.territory, organisation: body.organisation, consentStatus: "granted" })
+    .values({ ...phoneColumns(body.phone), pinHash: await hashPin(body.pin), name: body.name, role: body.role, languagePreference: body.language, province: body.province, territory: body.territory, organisation: body.organisation, consentStatus: "granted" })
     .returning();
   await audit({ action: "user.created", actorUserId: user.userId, actorRole: user.role, entityType: "user", entityId: created.id, after: { role: created.role, province: created.province }, ip });
   return { user: publicUser(created) };

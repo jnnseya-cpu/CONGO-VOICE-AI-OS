@@ -158,7 +158,7 @@ export const POST = handle({ limit: "auth" }, async ({ db, req, json, ip }) => {
   await db
     .update(schema.users)
     .set({
-      pinHash: hashPin(body.pin),
+      pinHash: await hashPin(body.pin),
       status: "active",
       sessionEpoch: new Date(),
       ...(rewritePhone ? { phone: rewritePhone.phone, phoneIndex: rewritePhone.phoneIndex } : {}),

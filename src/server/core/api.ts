@@ -228,10 +228,22 @@ function flattenZod(e: ZodError) {
  * and only then is one generated.
  */
 export function requestTraceId(req: NextRequest): string {
+  // Slicing bounded the length but kept every character, including the newline
+  // that lets a caller forge a second line in the request log.
+  const safe = (value: string): string | null => {
+    const trimmed = value.slice(0, 64);
+    return /^[A-Za-z0-9._:/-]+$/.test(trimmed) ? trimmed : null;
+  };
   const cloud = req.headers.get("x-cloud-trace-context");
-  if (cloud) return cloud.split("/")[0].slice(0, 64);
+  if (cloud) {
+    const id = safe(cloud.split("/")[0]);
+    if (id !== null) return id;
+  }
   const given = req.headers.get("x-request-id");
-  if (given) return given.slice(0, 64);
+  if (given) {
+    const id = safe(given);
+    if (id !== null) return id;
+  }
   return randomUUID();
 }
 
@@ -244,10 +256,36 @@ export function toApiError(err: unknown): ApiError {
   return new ApiError(500, message, "internal_error");
 }
 
+/**
+ * A bounded integer from a query string, or the fallback.
+ *
+ * `Math.min(max, Math.max(1, Number(raw)))` looks like a clamp and is not one:
+ * `Number("abc")` is NaN, every comparison with NaN is false, and both `Math.min`
+ * and `Math.max` hand NaN straight back. The clamp evaluated to NaN, drizzle
+ * emitted `LIMIT NaN`, and — measured against PostgreSQL 16 — the database
+ * dropped the clause and returned **every row**.
+ *
+ * So `?limit=abc` turned a ceiling of 200 into no ceiling at all, on the
+ * directory, the audit log, the case list and nine other endpoints: one request
+ * for the whole table, and enough of a response to exhaust the instance.
+ *
+ * Integers only, and anything that is not one becomes the fallback rather than
+ * the absence of a limit. A floor and a ceiling are applied after that, so a
+ * negative or a vast value is clamped rather than refused — a bad page number
+ * should not fail a request a health worker is making.
+ */
+export function boundedInt(raw: string | null | undefined, fallback: number, min: number, max: number): number {
+  if (raw === null || raw === undefined || raw.trim() === "") return fallback;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.min(max, Math.max(min, Math.trunc(parsed)));
+}
+
 /** Paging helper for list endpoints. */
 export function paging(req: NextRequest, defaults = { limit: 50, max: 200 }) {
   const url = req.nextUrl;
-  const limit = Math.min(defaults.max, Math.max(1, Number(url.searchParams.get("limit") ?? defaults.limit)));
-  const offset = Math.max(0, Number(url.searchParams.get("offset") ?? 0));
-  return { limit, offset };
+  return {
+    limit: boundedInt(url.searchParams.get("limit"), defaults.limit, 1, defaults.max),
+    offset: boundedInt(url.searchParams.get("offset"), 0, 0, Number.MAX_SAFE_INTEGER),
+  };
 }

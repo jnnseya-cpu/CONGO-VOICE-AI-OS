@@ -21,7 +21,15 @@ export const POST = handle({ auth: true, registered: true, limit: "auth" }, asyn
       retryAfterSeconds: state.retryAfterSeconds,
     });
   }
-  const result = await verifyCode(user.userId, body.code);
+  /*
+   * The session that types the code is the session that gets stepped up.
+   *
+   * `user.iat` is inside the token's HMAC, so it names this session and no
+   * other. Before this was passed, the verification landed on the account and
+   * any concurrent session inherited it — which let an attacker holding only
+   * the PIN use the real administrator's code. See StepUpRecord in core/mfa.ts.
+   */
+  const result = await verifyCode(user.userId, body.code, new Date(), user.iat);
   if (result.ok) await clearFailures(db, "phone", `mfa:${user.userId}`);
   else await recordFailure(db, "phone", `mfa:${user.userId}`);
   await audit({
@@ -36,5 +44,5 @@ export const POST = handle({ auth: true, registered: true, limit: "auth" }, asyn
   if (!result.ok) {
     throw new ApiError(401, result.reason === "not_enrolled" ? "Double authentification non configurée." : "Code invalide ou expiré.", "mfa_failed");
   }
-  return { ...result, stepUp: await stepUpStatus(user.userId, user.role) };
+  return { ...result, stepUp: await stepUpStatus(user.userId, user.role, new Date(), user.iat) };
 });

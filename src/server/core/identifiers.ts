@@ -87,7 +87,7 @@ export async function requestIdentifierClaim(input: ClaimRequest): Promise<Claim
       valueLast4: input.value.replace(/\D/g, "").slice(-4) || null,
       // Hashed with the same work factor as a PIN: a leaked table of live codes
       // would otherwise be a table of live keys.
-      codeHash: hashPin(code),
+      codeHash: await hashPin(code),
       deliveredBy,
       expiresAt,
     })
@@ -139,7 +139,7 @@ export async function confirmIdentifierClaim(input: { claimId: string; code: str
   if (claim.expiresAt.getTime() < Date.now()) return { outcome: "expired", attemptsRemaining: 0 };
   if (claim.attempts >= MAX_CLAIM_ATTEMPTS) return { outcome: "too_many_attempts", attemptsRemaining: 0 };
 
-  if (!verifyPin(input.code, claim.codeHash)) {
+  if (!(await verifyPin(input.code, claim.codeHash))) {
     const attempts = claim.attempts + 1;
     await db.update(schema.identifierClaims).set({ attempts }).where(eq(schema.identifierClaims.id, claim.id));
     await audit({

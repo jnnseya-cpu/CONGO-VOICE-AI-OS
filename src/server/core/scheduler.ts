@@ -22,7 +22,7 @@ import { syncCredentials } from "./credentials";
 import { emitEvent } from "./events";
 import { hasReminderConsent, notifyRole, notifyTemplate, sendDueNotifications } from "./notifications";
 import { checkAcuCaps } from "./metering";
-import { overdueDataRequests, sweepExpiredMedia } from "./privacy";
+import { overdueDataRequests, sweepAbandonedUploads, sweepExpiredMedia } from "./privacy";
 import { dailyReviewSample } from "@server/ai/agents/learning";
 import { runTrendSweep } from "@server/ai/trends/sweep";
 import { downgradedLanguages } from "@server/ai/language/gates";
@@ -279,6 +279,8 @@ export interface SchedulerReport {
   overdueDataRequests: number;
   securityCountersPruned: number;
   mediaDeleted: number;
+  /** Resumable uploads nobody finished, removed after their advertised expiry. */
+  abandonedUploadsDeleted: number;
   canariesDue: number;
   sloBreaches: number;
   qualityReviewSampled: number;
@@ -364,6 +366,16 @@ export async function runScheduler(now = new Date()): Promise<SchedulerReport> {
    * audited event rather than something nobody can point to afterwards.
    */
   const retention = await step("media_retention", errors, () => sweepExpiredMedia(now), { deleted: 0, byKind: {}, failures: [] });
+  /*
+   * The upload endpoint promises a twenty-four hour expiry; this is what keeps
+   * the promise. Without it, abandoned chunks accumulated for ever and any
+   * anonymous session could fill the volume. See sweepAbandonedUploads.
+   */
+  const abandoned = await step("abandoned_uploads", errors, () => sweepAbandonedUploads(now), {
+    uploadsDeleted: 0,
+    objectsDeleted: 0,
+    failures: [],
+  });
   if (retention.failures.length > 0) {
     await notifyRole("platform_admin", {
       type: "alert",
@@ -487,6 +499,7 @@ export async function runScheduler(now = new Date()): Promise<SchedulerReport> {
     overdueDataRequests: overdue.length,
     securityCountersPruned: pruned,
     mediaDeleted: retention.deleted,
+    abandonedUploadsDeleted: abandoned.uploadsDeleted,
     canariesDue: canaries.length,
     sloBreaches: slo.breaching.length,
     qualityReviewSampled: review.items.length,

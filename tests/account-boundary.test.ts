@@ -20,19 +20,39 @@ import type { Role } from "@shared/types";
 const BASE = "http://localhost:3000";
 const PIN = "849271";
 
-async function makeUser(role: Role, opts: { anonymous?: boolean; phone?: string } = {}) {
+async function makeUser(role: Role, opts: { anonymous?: boolean; phone?: string; steppedUp?: boolean } = {}) {
   const db = await getDb();
   const [u] = await db
     .insert(schema.users)
     .values({
       role,
       phone: opts.phone ?? `p-${Math.random()}`,
-      pinHash: hashPin(PIN),
+      pinHash: await hashPin(PIN),
       isAnonymous: opts.anonymous ?? false,
       languagePreference: "fr",
     })
     .returning();
-  const token = encodeSession({ userId: u.id, role, language: "fr", province: null, anonymous: opts.anonymous ?? false });
+  const issuedAt = Date.now();
+  const token = encodeSession(
+    { userId: u.id, role, language: "fr", province: null, anonymous: opts.anonymous ?? false },
+    issuedAt,
+  );
+  /*
+   * Deleting somebody else's account now asks for the second factor, as setting
+   * a provider key and opening break-glass already did. The step-up is recorded
+   * against this session's own issue time, because a verification that belonged
+   * to the account let a second session — an attacker holding only the PIN —
+   * ride on the real administrator's code. See StepUpRecord in core/mfa.ts.
+   */
+  if (opts.steppedUp) {
+    await db
+      .update(schema.users)
+      .set({
+        mfaEnabled: true,
+        preferences: { mfaStepUp: { at: new Date(issuedAt).toISOString(), sessionIat: issuedAt, counter: 1 } },
+      })
+      .where(eq(schema.users.id, u.id));
+  }
   return { user: u, token };
 }
 
@@ -149,7 +169,7 @@ describe("deleting your own account", () => {
 describe("an administrator deleting somebody else", () => {
   it("must give a reason, because the log has to answer 'why' afterwards", async () => {
     const { DELETE } = await import("@/app/api/v1/users/[id]/route");
-    const { token } = await makeUser("platform_admin", { phone: "admin" });
+    const { token } = await makeUser("platform_admin", { phone: "admin", steppedUp: true });
     const { user: target } = await makeUser("citizen", { phone: "target" });
     const res = await DELETE(req("DELETE", `/api/v1/users/${target.id}`, token, { reason: "court" }), {
       params: Promise.resolve({ id: target.id }),
@@ -159,7 +179,7 @@ describe("an administrator deleting somebody else", () => {
 
   it("records the reason before erasing anything", async () => {
     const { DELETE } = await import("@/app/api/v1/users/[id]/route");
-    const { token } = await makeUser("platform_admin", { phone: "admin" });
+    const { token } = await makeUser("platform_admin", { phone: "admin", steppedUp: true });
     const { user: target } = await makeUser("citizen", { phone: "target" });
     const reason = "Demande écrite du citoyen reçue au bureau provincial le 12 mars.";
     const res = await DELETE(req("DELETE", `/api/v1/users/${target.id}`, token, { reason }), {
@@ -176,7 +196,7 @@ describe("an administrator deleting somebody else", () => {
 
   it("sends an administrator deleting themselves through the route that asks for a PIN", async () => {
     const { DELETE } = await import("@/app/api/v1/users/[id]/route");
-    const { user, token } = await makeUser("platform_admin", { phone: "admin" });
+    const { user, token } = await makeUser("platform_admin", { phone: "admin", steppedUp: true });
     const res = await DELETE(req("DELETE", `/api/v1/users/${user.id}`, token, { reason: "Je quitte le programme cette semaine." }), {
       params: Promise.resolve({ id: user.id }),
     });

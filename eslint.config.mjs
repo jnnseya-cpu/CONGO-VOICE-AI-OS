@@ -1,6 +1,7 @@
 import { defineConfig, globalIgnores } from "eslint/config";
 import nextVitals from "eslint-config-next/core-web-vitals";
 import nextTs from "eslint-config-next/typescript";
+import tseslint from "typescript-eslint";
 
 const eslintConfig = defineConfig([
   ...nextVitals,
@@ -24,6 +25,42 @@ const eslintConfig = defineConfig([
     files: ["**/*.{ts,tsx,mjs}"],
     rules: {
       "@typescript-eslint/no-unused-vars": ["warn", { argsIgnorePattern: "^_", varsIgnorePattern: "^_", caughtErrorsIgnorePattern: "^_" }],
+    },
+  },
+
+  /*
+   * A forgotten `await` on a security check is an open door, and the type
+   * checker will not see it.
+   *
+   * `verifyPin` became asynchronous when the scrypt work was moved off the event
+   * loop. One call site was missed:
+   *
+   *   if (!verifyPin(body.pin, account.pinHash)) throw badRequest(…)
+   *
+   * `!` accepts any value, a Promise is always truthy, so `!promise` is always
+   * false — the PIN check on account deletion was silently disabled and
+   * `tsc` reported nothing, because the code is perfectly well typed. A test
+   * caught it; nothing else would have.
+   *
+   * This rule reads types and refuses a Promise used as a condition. It is
+   * clean across the whole of src today, so it costs nothing to keep and it
+   * closes the class rather than the instance.
+   */
+  {
+    files: ["src/**/*.{ts,tsx}"],
+    languageOptions: {
+      parser: tseslint.parser,
+      parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname },
+    },
+    plugins: { "@typescript-eslint": tseslint.plugin },
+    rules: {
+      "@typescript-eslint/no-misused-promises": [
+        "error",
+        // Conditionals only. `checksVoidReturn` would flag every event handler
+        // and React effect that calls an async function, which is idiomatic and
+        // not what went wrong here.
+        { checksConditionals: true, checksVoidReturn: false },
+      ],
     },
   },
 

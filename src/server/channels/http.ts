@@ -7,6 +7,7 @@ import "server-only";
 import type { ZodType } from "zod";
 import type { LanguageCode, Role } from "@server/db/schema";
 import { hasPermission } from "@server/core/rbac";
+import { moduleVisible } from "@server/core/scope";
 import { ChannelError, newRequestId, toChannelResponse } from "./errors";
 import { getSessionById, type ChannelSession } from "./session";
 import { getDb } from "@server/db/client";
@@ -44,8 +45,25 @@ export async function inboundChannelAllowed(kind: "ussd" | "sms", phone: string)
   }
 }
 
+/**
+ * The caller's request id, or one of ours.
+ *
+ * This value is echoed back in an `X-Request-Id` response header, and it
+ * arrived straight from the request with no length limit and no character
+ * filter. Node refuses to construct a header containing CR or LF, so this was
+ * never response splitting — but it did mean any caller could turn a working
+ * endpoint into a 500 by sending `X-Request-Id: a\r\nb`, and could make the
+ * server emit a header of whatever size they liked.
+ *
+ * So the id is accepted only in the shape ids come in, and anything else is
+ * replaced rather than rejected: a correlation id is a convenience, and a
+ * malformed one is not worth failing a citizen's request over.
+ */
+const SAFE_REQUEST_ID = /^[A-Za-z0-9._:-]{1,64}$/;
+
 export function requestId(req: Request): string {
-  return req.headers.get("x-request-id") ?? newRequestId();
+  const given = req.headers.get("x-request-id");
+  return given !== null && SAFE_REQUEST_ID.test(given) ? given : newRequestId();
 }
 
 /** Runs a route body, converting ChannelError (and anything unexpected) to the contract. */
@@ -111,6 +129,12 @@ export async function loadOwnedSession(
   if (!session) throw new ChannelError("NOT_FOUND", { language, requestId: id, fields: ["session_id"] });
   const isOwner = session.userId === user.userId;
   if (!isOwner && !hasPermission(user.role, "case:read")) {
+    throw new ChannelError("NOT_FOUND", { language, requestId: id, fields: ["session_id"] });
+  }
+  // Somebody else's conversation is bounded by module scope, like their case
+  // and their attachments. Answered as NOT_FOUND rather than forbidden: whether
+  // a session exists is not something to confirm to a role that cannot see it.
+  if (!isOwner && !moduleVisible(user.role, session.module)) {
     throw new ChannelError("NOT_FOUND", { language, requestId: id, fields: ["session_id"] });
   }
   return session;

@@ -531,6 +531,7 @@
       "reset.ts",
       "residency.ts",
       "scheduler.ts",
+      "scope.ts",
       "service-identity.ts",
       "slo.ts",
       "status.ts",
@@ -558,6 +559,7 @@
       "trends",
       "slo",
       "media_retention",
+      "abandoned_uploads",
       "low_confidence_review",
       "canaries",
       "language_gates",
@@ -851,9 +853,10 @@
       "turn-latency.test.ts",
       "uncertainty-badge.test.ts",
       "upload-hostile.test.ts",
+      "vulnerabilities.test.ts",
       "zz-pilot.test.ts"
     ],
-    "fileCount": 102
+    "fileCount": 103
   },
   "scripts": {
     "files": [
@@ -947,7 +950,7 @@
     "src/server/core/rbac.ts": "5b7c4db9dfb818f6",
     "src/server/core/credentials.ts": "d787fc1c891c69b9",
     "src/server/core/status.ts": "a21240c0f5890c21",
-    "src/server/core/mfa.ts": "c95fbde1a6e25354",
+    "src/server/core/mfa.ts": "b1afea54289249e4",
     "src/server/core/residency.ts": "d896a05462d24324",
     "src/server/channels/modes.ts": "0404dc4bb30519b0"
   }

@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import { handle } from "@server/core/api";
 import { forbidden, notFound } from "@server/core/errors";
 import { hasPermission } from "@server/core/rbac";
+import { assertModuleVisible } from "@server/core/scope";
 import { schema } from "@server/db/client";
 
 export const GET = handle<{ id: string }>({ permission: "interaction:read_own" }, async ({ db, user, params }) => {
@@ -9,6 +10,9 @@ export const GET = handle<{ id: string }>({ permission: "interaction:read_own" }
   if (!row) throw notFound();
   const canReadAll = hasPermission(user.role, "interaction:read_all") || hasPermission(user.role, "case:read");
   if (row.userId !== user.userId && !canReadAll) throw forbidden();
+  // Reading somebody else's interaction is bounded by the same module scope
+  // that bounds the case list. See core/scope.ts.
+  if (row.userId !== user.userId) assertModuleVisible(user.role, row.module);
   const structured = (row.structured ?? {}) as Record<string, unknown>;
   return {
     interaction: {

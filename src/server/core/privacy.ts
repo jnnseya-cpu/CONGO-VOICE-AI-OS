@@ -344,3 +344,54 @@ export async function sweepExpiredMedia(now = new Date()): Promise<RetentionSwee
   }
   return sweep;
 }
+
+/**
+ * Delete resumable uploads nobody finished.
+ *
+ * The upload endpoint tells every client that an unfinished upload expires in
+ * twenty-four hours. Nothing enforced it: the chunks and their manifest stayed
+ * on the volume or in the bucket for ever. Because `init` needed no more than
+ * an anonymous citizen session, and because the chunk endpoint was exempt from
+ * rate limiting, that was an unbounded write primitive available without an
+ * account — and on local storage it fills the same volume the database sits on.
+ *
+ * The cap on open uploads per account bounds how fast it can grow. This is what
+ * makes it shrink again.
+ */
+export async function sweepAbandonedUploads(now = new Date(), ttlMs = 24 * 60 * 60 * 1000): Promise<{
+  uploadsDeleted: number;
+  objectsDeleted: number;
+  failures: string[];
+}> {
+  const result = { uploadsDeleted: 0, objectsDeleted: 0, failures: [] as string[] };
+  let keys: string[];
+  try {
+    keys = await storage().list("resumable/");
+  } catch (err) {
+    result.failures.push(err instanceof Error ? err.message : String(err));
+    return result;
+  }
+
+  const manifests = keys.filter((k) => k.endsWith("/manifest.json"));
+  for (const key of manifests) {
+    // `resumable/<userId>/<uploadId>/manifest.json`
+    const dir = key.slice(0, -"/manifest.json".length);
+    try {
+      const raw = await storage().get(key);
+      const manifest = JSON.parse(raw.toString("utf8")) as { createdAt?: string };
+      const createdAt = manifest.createdAt ? Date.parse(manifest.createdAt) : Number.NaN;
+      // A manifest we cannot date is treated as expired: it is unusable to the
+      // client that wrote it, so keeping it serves nobody.
+      const expired = !Number.isFinite(createdAt) || now.getTime() - createdAt > ttlMs;
+      if (!expired) continue;
+      for (const object of keys.filter((k) => k.startsWith(`${dir}/`))) {
+        await storage().delete(object);
+        result.objectsDeleted += 1;
+      }
+      result.uploadsDeleted += 1;
+    } catch (err) {
+      result.failures.push(`${dir}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  return result;
+}

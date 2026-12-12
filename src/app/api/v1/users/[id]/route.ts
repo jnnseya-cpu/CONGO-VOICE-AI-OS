@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import { handle } from "@server/core/api";
 import { audit } from "@server/core/audit";
 import { badRequest, notFound } from "@server/core/errors";
+import { requireStepUp } from "@server/core/mfa";
 import { tombstoneUser } from "@server/core/privacy";
 import { schema } from "@server/db/client";
 import { publicUser } from "@server/core/users";
@@ -27,6 +28,9 @@ const Delete = z.object({
 });
 
 export const DELETE = handle<{ id: string }>({ permission: "user:manage" }, async ({ db, params, user, json, ip }) => {
+  // This route's own comment calls it the most consequential thing an
+  // administrator can do, and it is irreversible. It asks for the second factor.
+  await requireStepUp(user);
   const body = await json(Delete);
 
   const [target] = await db.select().from(schema.users).where(eq(schema.users.id, params.id));

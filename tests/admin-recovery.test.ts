@@ -38,7 +38,7 @@ async function makeAdmin() {
   const db = await getDb();
   const [u] = await db
     .insert(schema.users)
-    .values({ ...phoneColumns(PHONE), pinHash: hashPin("oldcode9"), name: "Admin", role: "platform_admin", languagePreference: "fr", status: "active" })
+    .values({ ...phoneColumns(PHONE), pinHash: await hashPin("oldcode9"), name: "Admin", role: "platform_admin", languagePreference: "fr", status: "active" })
     .returning();
   return u;
 }
@@ -92,14 +92,14 @@ describe("listing the administrators", () => {
 
     const db = await getDb();
     const [after] = await db.select().from(schema.users).where(eq(schema.users.id, before.id));
-    expect(verifyPin("Kx7mq2p", after.pinHash)).toBe(true);
+    expect(await verifyPin("Kx7mq2p", after.pinHash)).toBe(true);
   });
 
   it("refuses an id that is not a platform administrator", async () => {
     const db = await getDb();
     const [citizen] = await db
       .insert(schema.users)
-      .values({ ...phoneColumns("+243810000009"), pinHash: hashPin("oldcode9"), role: "citizen", languagePreference: "fr", status: "active" })
+      .values({ ...phoneColumns("+243810000009"), pinHash: await hashPin("oldcode9"), role: "citizen", languagePreference: "fr", status: "active" })
       .returning();
     expect((await call({ userId: citizen.id, pin: "Kx7mq2p" }, TOKEN)).status).toBe(404);
   });
@@ -149,7 +149,7 @@ describe("the recovery endpoint", () => {
 
   it("refuses to reset an account that is not a platform administrator", async () => {
     const db = await getDb();
-    await db.insert(schema.users).values({ ...phoneColumns("+243810000002"), pinHash: hashPin("oldcode9"), role: "citizen", languagePreference: "fr", status: "active" });
+    await db.insert(schema.users).values({ ...phoneColumns("+243810000002"), pinHash: await hashPin("oldcode9"), role: "citizen", languagePreference: "fr", status: "active" });
     expect((await call({ phone: "+243810000002", pin: "newcode7" }, TOKEN)).status).toBe(404);
   });
 
@@ -167,8 +167,8 @@ describe("the recovery endpoint", () => {
 
     const db = await getDb();
     const [after] = await db.select().from(schema.users).where(eq(schema.users.id, before.id));
-    expect(verifyPin("Kx7mq2p", after.pinHash)).toBe(true);
-    expect(verifyPin("oldcode9", after.pinHash)).toBe(false);
+    expect(await verifyPin("Kx7mq2p", after.pinHash)).toBe(true);
+    expect(await verifyPin("oldcode9", after.pinHash)).toBe(false);
   });
 
   it("accepts a code containing letters, because bootstrap did", async () => {
@@ -238,7 +238,7 @@ describe("an account whose number was written under a different key", () => {
         // wrong secret. That is exactly what a rotated key leaves behind.
         phone: "v1.AAAAAAAAAAAAAAAA.BBBBBBBBBBBBBBBBBBBBBB.CCCCCCCCCCCCCCCC",
         phoneIndex: "an-index-from-a-key-nobody-has",
-        pinHash: hashPin("oldcode9"),
+        pinHash: await hashPin("oldcode9"),
         name: "Justin Nseya",
         role: "platform_admin",
         languagePreference: "fr",
@@ -268,7 +268,7 @@ describe("an account whose number was written under a different key", () => {
       .where(eq(schema.users.phoneIndex, phoneLookup("+447952030184")));
     expect(found, "the account must now be findable by its number").toBeTruthy();
     expect(found.id).toBe(before.id);
-    expect(verifyPin("Kx7mq2p", found.pinHash)).toBe(true);
+    expect(await verifyPin("Kx7mq2p", found.pinHash)).toBe(true);
   });
 
   it("will not take a number that belongs to somebody else", async () => {

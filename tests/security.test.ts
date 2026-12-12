@@ -13,19 +13,19 @@ import { DEMO_PIN, SeedRefused, seedPin } from "@server/db/seed";
 import { env } from "@server/core/env";
 
 describe("PIN hashing", () => {
-  it("records the work factor it used, so raising the cost does not lock anyone out", () => {
-    const cheap = hashPin("8391", 16384);
+  it("records the work factor it used, so raising the cost does not lock anyone out", async () => {
+    const cheap = await hashPin("8391", 16384);
     expect(cheap.startsWith("scrypt$16384$")).toBe(true);
-    expect(verifyPin("8391", cheap)).toBe(true);
-    expect(verifyPin("8392", cheap)).toBe(false);
+    expect(await verifyPin("8391", cheap)).toBe(true);
+    expect(await verifyPin("8392", cheap)).toBe(false);
     expect(needsRehash(cheap)).toBe(true);
   });
 
-  it("still reads a hash written in the original salt:hash form", () => {
+  it("still reads a hash written in the original salt:hash form", async () => {
     const salt = randomBytes(16).toString("hex");
     const legacy = `${salt}:${scryptSync("4417", salt, 32).toString("hex")}`;
-    expect(verifyPin("4417", legacy)).toBe(true);
-    expect(verifyPin("1111", legacy)).toBe(false);
+    expect(await verifyPin("4417", legacy)).toBe(true);
+    expect(await verifyPin("1111", legacy)).toBe(false);
     expect(needsRehash(legacy)).toBe(true);
   });
 

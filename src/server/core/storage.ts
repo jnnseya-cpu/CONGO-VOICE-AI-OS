@@ -18,13 +18,61 @@ export interface StorageDriver {
   put(key: string, data: Buffer, mimeType: string): Promise<void>;
   get(key: string): Promise<Buffer>;
   delete(key: string): Promise<void>;
+  /**
+   * Keys under a prefix.
+   *
+   * Added so that abandoned resumable uploads can be counted and swept. Without
+   * it nothing could enumerate what had accumulated, which is why the 24-hour
+   * expiry those uploads advertise had never been enforced by anything.
+   */
+  list(prefix: string): Promise<string[]>;
+}
+
+/**
+ * A storage key is a path, so it is validated like one.
+ *
+ * Keys are built from values a caller supplies — the resumable upload id is the
+ * clearest case — so they are attacker-shaped unless something says otherwise.
+ * This is the something, and it applies to every driver rather than to the one
+ * that happens to touch a filesystem: a key with `..` in it is a bug wherever
+ * it lands, and Cloud Storage will happily create an object literally called
+ * `resumable/../files/x`.
+ */
+export function assertSafeStorageKey(key: string): void {
+  if (key.length === 0 || key.length > 512) throw new Error("Invalid storage key");
+  // No traversal, no absolute paths, no Windows separators, no NUL, no leading
+  // dot-segments. An allowlist of shape rather than a blacklist of tricks.
+  if (!/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(key)) throw new Error("Invalid storage key");
+  if (key.includes("..") || key.includes("//")) throw new Error("Invalid storage key");
 }
 
 class LocalStorage implements StorageDriver {
   private root = path.resolve(process.cwd(), env.dataDir, "uploads");
   private resolve(key: string) {
+    assertSafeStorageKey(key);
     const p = path.resolve(this.root, key);
-    if (!p.startsWith(this.root)) throw new Error("Invalid storage key");
+    /*
+     * `startsWith` was the bug, not the typo.
+     *
+     * Comparing the resolved path against the root as a string accepts any
+     * sibling whose name merely begins with the root's: with a root of
+     * `/srv/data/uploads`, the key `../../uploads-exfil/x.part` resolves to
+     * `/srv/data/uploads-exfil/x.part`, which starts with the root and was
+     * therefore allowed straight out of the directory it was meant to confine.
+     *
+     * This is the same class as the `unzipper` advisory in this project's own
+     * dependency tree — "Sibling-Prefix Path Validation Bypass" — which is a
+     * fair warning about how easy it is to write.
+     *
+     * `path.relative` answers the question that was actually being asked: is
+     * this path inside that directory. It is belt-and-braces over the key
+     * validation above; either alone would do, and a control this cheap should
+     * not rest on one check.
+     */
+    const relative = path.relative(this.root, p);
+    if (relative === "" || relative.startsWith("..") || path.isAbsolute(relative)) {
+      throw new Error("Invalid storage key");
+    }
     return p;
   }
   async put(key: string, data: Buffer) {
@@ -37,6 +85,26 @@ class LocalStorage implements StorageDriver {
   }
   async delete(key: string) {
     await fs.rm(this.resolve(key), { force: true });
+  }
+  async list(prefix: string) {
+    assertSafeStorageKey(prefix.endsWith("/") ? prefix.slice(0, -1) : prefix);
+    const base = this.resolve(prefix.endsWith("/") ? prefix.slice(0, -1) : prefix);
+    const out: string[] = [];
+    const walk = async (dir: string): Promise<void> => {
+      let entries: Array<{ name: string; isDirectory(): boolean }>;
+      try {
+        entries = await fs.readdir(dir, { withFileTypes: true });
+      } catch {
+        return; // A prefix that does not exist holds nothing.
+      }
+      for (const entry of entries) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) await walk(full);
+        else out.push(path.relative(this.root, full).split(path.sep).join("/"));
+      }
+    };
+    await walk(base);
+    return out;
   }
 }
 
@@ -66,15 +134,29 @@ class GcsStorage implements StorageDriver {
     }
     return this.bucketPromise;
   }
+  // Validated here too. An object name is not a filesystem path, so `..` does
+  // not traverse — but it does let a caller place or read an object outside the
+  // prefix the code believes it is working in, which is the same bug with a
+  // smaller blast radius.
   async put(key: string, data: Buffer, mimeType: string) {
+    assertSafeStorageKey(key);
     await (await this.bucket()).file(key).save(data, { contentType: mimeType });
   }
   async get(key: string) {
+    assertSafeStorageKey(key);
     const [buf] = await (await this.bucket()).file(key).download();
     return buf;
   }
   async delete(key: string) {
+    assertSafeStorageKey(key);
     await (await this.bucket()).file(key).delete();
+  }
+  async list(prefix: string) {
+    const bucket = (await this.bucket()) as unknown as {
+      getFiles(o: { prefix: string }): Promise<[Array<{ name: string }>]>;
+    };
+    const [files] = await bucket.getFiles({ prefix });
+    return files.map((f) => f.name);
   }
 }
 
@@ -98,6 +180,10 @@ class EncryptedStorage implements StorageDriver {
   }
   async delete(key: string) {
     await this.inner.delete(key);
+  }
+  // Keys are not encrypted, only contents, so this passes straight through.
+  async list(prefix: string) {
+    return this.inner.list(prefix);
   }
 }
 

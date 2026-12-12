@@ -73,7 +73,7 @@ export const POST = handle({ limit: "auth" }, async ({ db, req, json, ip }) => {
     .insert(schema.users)
     .values({
       ...phoneColumns(body.phone),
-      pinHash: hashPin(body.pin),
+      pinHash: await hashPin(body.pin),
       name: body.name,
       role: "platform_admin",
       languagePreference: "fr",

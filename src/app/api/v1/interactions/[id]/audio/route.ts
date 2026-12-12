@@ -2,6 +2,7 @@ import { and, eq } from "drizzle-orm";
 import { handle } from "@server/core/api";
 import { forbidden, notFound } from "@server/core/errors";
 import { hasPermission } from "@server/core/rbac";
+import { assertModuleVisible } from "@server/core/scope";
 import { audit } from "@server/core/audit";
 import { storage, storeUpload } from "@server/core/storage";
 import { schema } from "@server/db/client";
@@ -33,6 +34,7 @@ export const GET = handle<{ id: string }>({ auth: true }, async ({ db, user, par
   const [interaction] = await db.select().from(schema.interactions).where(eq(schema.interactions.id, params.id));
   if (!interaction) throw notFound();
   if (interaction.userId !== user.userId && !hasPermission(user.role, "case:read")) throw forbidden();
+  if (interaction.userId !== user.userId) assertModuleVisible(user.role, interaction.module);
 
   /**
    * Already made, on an earlier request or an earlier listen.

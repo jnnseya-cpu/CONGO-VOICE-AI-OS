@@ -39,7 +39,7 @@ export const POST = handle({ auth: true, registered: true, limit: "auth" }, asyn
 
   const [account] = await db.select().from(schema.users).where(eq(schema.users.id, user.userId));
   if (!account) throw forbidden();
-  if (!verifyPin(body.pin, account.pinHash)) throw badRequest("Code PIN incorrect.");
+  if (!(await verifyPin(body.pin, account.pinHash))) throw badRequest("Code PIN incorrect.");
 
   // The last platform administrator cannot delete themselves: it would leave
   // the deployment with no way to appoint anyone, which is the deadlock the

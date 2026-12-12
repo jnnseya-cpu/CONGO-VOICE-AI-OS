@@ -17,11 +17,11 @@ describe("sessions", () => {
     expect(decodeSession(`${forged}.${sig}`)).toBeNull();
     expect(decodeSession("garbage")).toBeNull();
   });
-  it("hashes and verifies PINs with scrypt", () => {
-    const h = hashPin("1234");
-    expect(verifyPin("1234", h)).toBe(true);
-    expect(verifyPin("0000", h)).toBe(false);
-    expect(verifyPin("1234", null)).toBe(false);
+  it("hashes and verifies PINs with scrypt", async () => {
+    const h = await hashPin("1234");
+    expect(await verifyPin("1234", h)).toBe(true);
+    expect(await verifyPin("0000", h)).toBe(false);
+    expect(await verifyPin("1234", null)).toBe(false);
   });
 });
 

@@ -74,7 +74,7 @@ describe("it works exactly once", () => {
     expect(row.name).toBe(VALID.name);
     expect(row.consentStatus).toBe("granted");
     // Hashed with the same scrypt cost as any other account.
-    expect(verifyPin(VALID.pin, row.pinHash)).toBe(true);
+    expect(await verifyPin(VALID.pin, row.pinHash)).toBe(true);
     expect(row.pinHash).not.toContain(VALID.pin);
     // Stored encrypted and findable by blind index, like every other number.
     expect(row.phone).not.toBe(VALID.phone);

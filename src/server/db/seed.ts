@@ -173,7 +173,7 @@ export async function seed(options: { interactions?: number; log?: (m: string) =
   for (const a of DEMO_ACCOUNTS) {
     await db.insert(schema.users).values({
       ...phoneColumns(a.phone),
-      pinHash: hashPin(pin),
+      pinHash: await hashPin(pin),
       name: a.name,
       role: a.role,
       languagePreference: a.language,

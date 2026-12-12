@@ -1,4 +1,4 @@
-import { handle } from "@server/core/api";
+import { boundedInt, handle } from "@server/core/api";
 import { sloReport } from "@server/core/slo";
 
 /**
@@ -8,7 +8,7 @@ import { sloReport } from "@server/core/slo";
  * rather than as met: nobody should be able to read silence as success.
  */
 export const GET = handle({ permission: "admin:config" }, async ({ req }) => {
-  const hours = Math.min(720, Math.max(1, Number(req.nextUrl.searchParams.get("hours") ?? 24)));
+  const hours = boundedInt(req.nextUrl.searchParams.get("hours"), 24, 1, 720);
   const to = new Date();
   const from = new Date(to.getTime() - hours * 3600 * 1000);
   return sloReport({ from, to });

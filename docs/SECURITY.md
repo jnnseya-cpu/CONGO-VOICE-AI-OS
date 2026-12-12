@@ -23,6 +23,17 @@ otherwise would stop them from preparing for the day it is breached. What a
 system can be is expensive to attack, quick to detect an attack, and able to
 limit what one compromise reaches. Those are the properties pursued below.
 
+The December 2026 review is the evidence for saying it rather than a hedge.
+A deliberate sweep of the whole system found ten exploitable weaknesses in code
+that had already passed a type checker, a linter, 2,056 tests, CodeQL, gitleaks,
+Trivy and a dependency audit — including a public endpoint that could stop the
+platform answering at all, and a way past multi-factor authentication for an
+attacker holding only a PIN. All ten are closed and each has a test that was
+proved to fail when its fix is reverted. The number worth remembering is not
+ten; it is that one of the ten was introduced *by that review* and caught by a
+test rather than by any of the gates, which is what the next review will also
+find. Independent penetration testing has still never been done.
+
 ## 2. Encryption
 
 | Layer | What protects it |
@@ -223,8 +234,28 @@ and each has a real cost either way.
   answers one constant 200 to everybody, rate-limits per address, and stores
   only the recognised status word. Recorded as D-10; four cases in
   `tests/channels-webhooks.test.ts` pin it.
+- ~~A public endpoint could freeze the platform.~~ **Closed.** `verifyPin` ran
+  `scryptSync` on the event loop: 377 ms of blocking and 128 MB per call,
+  measured, on an unauthenticated endpoint — about three attempts a second to
+  stop every request including `/urgence`. Now asynchronous with bounded
+  concurrency; measured after, the worst event-loop stall under six concurrent
+  verifications is 11 ms. See D-11 / V-02.
+- ~~The second factor could be inherited from another session.~~ **Closed.**
+  Step-up freshness lived on the account, so an attacker holding only the PIN
+  rode on the real administrator's code. It is now bound to the session's signed
+  issue time, and a TOTP code is spent once. See D-11 / V-05.
+- ~~A field role could read another module's citizen media.~~ **Closed.** Module
+  scope was enforced on cases and nowhere else, so a teacher could fetch the
+  photograph attached to a health interaction. See `core/scope.ts` and
+  D-11 / V-06.
+- ~~The pagination ceiling could be removed with `?limit=abc`.~~ **Closed.** The
+  clamp evaluated to NaN and the database returned every row. See D-11 / V-01.
 - **No intrusion detection.** Failed sign-ins and refused permissions are
-  logged and countable, but nothing watches them in real time. The structural
+  logged and countable, but nothing watches them in real time. This is now the
+  largest remaining gap in this document, and the December 2026 review did not
+  close it: everything that review added is a control or an assertion, not a
+  detection. A platform that cannot see an attack in progress is relying on
+  somebody reading a table afterwards. The structural
   half of this is now continuously asserted instead —
   `tests/security-invariants.test.ts` fails the build if a route loses its
   wrapper, a webhook loses its provenance check, a privileged write loses its

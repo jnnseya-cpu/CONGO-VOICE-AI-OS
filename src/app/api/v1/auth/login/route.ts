@@ -40,7 +40,7 @@ export const POST = handle({ limit: "auth" }, async ({ db, json, ip }) => {
     if (byAccount.locked) throw locked(byAccount.retryAfterSeconds);
 
     const [found] = await db.select().from(schema.users).where(eq(schema.users.phoneIndex, phoneLookup(body.phone)));
-    if (!found || found.status !== "active" || !verifyPin(body.pin, found.pinHash)) {
+    if (!found || found.status !== "active" || !(await verifyPin(body.pin, found.pinHash))) {
       const account = await recordFailure(db, "phone", body.phone);
       const address = await recordFailure(db, "ip", ip ?? "");
       await audit({ action: "auth.login_failed", ip, after: { phone: body.phone.slice(-4), failures: account.failures } });
@@ -54,7 +54,7 @@ export const POST = handle({ limit: "auth" }, async ({ db, json, ip }) => {
     // A PIN set before the work factor was raised is upgraded on the next
     // successful sign-in, which is the only moment the plaintext is available.
     const patch: Partial<typeof schema.users.$inferInsert> = { lastActivityAt: new Date() };
-    if (needsRehash(found.pinHash)) patch.pinHash = hashPin(body.pin);
+    if (needsRehash(found.pinHash)) patch.pinHash = await hashPin(body.pin);
     await db.update(schema.users).set(patch).where(eq(schema.users.id, user.id));
   }
 

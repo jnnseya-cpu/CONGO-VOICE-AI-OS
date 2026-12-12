@@ -280,6 +280,136 @@ against a running build, rather than against its own tests.
 
 ---
 
+## D-11 — A full security review of the whole system, and what it found
+
+A deliberate sweep of all 57,000 lines against a threat model rather than a
+diff: authentication, authorisation, injection, cryptography, input validation,
+resource bounds, data exposure, webhooks, dependencies. Every finding below was
+confirmed against the running code or a real database before being written
+down, and every one is closed, with a case in `tests/vulnerabilities.test.ts`
+that was proved to fail when the fix is reverted.
+
+**V-02 — a public endpoint could freeze the entire platform.** The most serious
+of these. `verifyPin` used `scryptSync`, which at the configured work factor
+blocks the Node event loop for **377 ms** and allocates **128 MB** — measured,
+not estimated. Sign-in is public and unauthenticated, so roughly three attempts
+a second stopped the whole process: no other request served, no timer fired, no
+database callback ran. That includes `/urgence` and every danger-sign escalation
+already in flight, which makes it the one failure mode this platform cannot
+have. Fixed by moving to asynchronous `scrypt` with a semaphore holding
+concurrent derivations to two, so memory stays bounded and the queue absorbs an
+attack. Measured after: six concurrent verifications, worst event-loop stall
+11 ms. The work factor is unchanged and must stay — a PIN is four to twelve
+digits, so a leaked hash is only as safe as one derivation is expensive.
+
+**V-05 — the second factor could be inherited from another session.** An MFA
+bypass. `mfaVerifiedAt` sat alone in `users.preferences`, making step-up
+freshness a property of the *account*: once the real administrator typed a code,
+every session naming that account was stepped up for fifteen minutes. An
+attacker who learned only the PIN could sign in on their own device and reach
+break-glass, the provider keys and the clinical-risk override without ever
+holding the second factor. The step-up record now carries the session's `iat`,
+which is inside the token's HMAC and cannot be borrowed, and the matched TOTP
+counter, so a code seen over a shoulder cannot be replayed inside its
+ninety-second window.
+
+**V-01 — the pagination ceiling could be removed by sending nonsense.**
+`Math.min(max, Math.max(1, Number(raw)))` is not a clamp: `Number("abc")` is
+NaN, every comparison with NaN is false, and both helpers return NaN. The clamp
+evaluated to NaN, drizzle emitted `LIMIT NaN`, and PostgreSQL 16 dropped the
+clause and returned every row — verified against a real server. `?limit=abc` on
+the user directory, the audit log or the case list was one request for the whole
+table, and enough of a response to exhaust the instance. Six sites, all now
+through one `boundedInt`.
+
+**V-03 — a caller could choose where the server read and wrote.** The resumable
+upload id was `z.string().min(8).max(64)` with no format restriction, and the
+header form had no validation at all, both interpolated straight into a storage
+key. `LocalStorage` then checked containment with `p.startsWith(this.root)`,
+which accepts any sibling whose name merely begins with the root's: with a root
+of `/srv/data/uploads`, `resumable/../../uploads-exfil/x.part` resolves outside
+it and passed — the same class as the `unzipper` advisory sitting in this
+project's own dependency tree, "Sibling-Prefix Path Validation Bypass". The GCS
+driver validated nothing. Fixed at three levels: the id must be the uuid the
+server issues, every key goes through an allowlist of shape in both drivers, and
+containment is decided by `path.relative`. Upload keys now carry the owner, so
+one account cannot address another's upload at all.
+
+**V-04 — any anonymous visitor could fill the disk, permanently.** The upload
+endpoint told every client that an unfinished upload expires in twenty-four
+hours and nothing enforced it; the chunk endpoint was `limit: "none"`; and
+`interaction:create` is held by the anonymous session a citizen gets without
+registering. So unbounded 25 MB uploads could be opened, never completed, and
+never cleaned up — on local storage, the same volume the database sits on. Now
+swept by the scheduler, capped at ten open uploads and 2,048 chunks each, and
+rate-limited. `/api/v1/autosave` had the same shape and is capped at twenty
+drafts.
+
+**V-06 — a field role could reach another module's citizen data.**
+`ROLE_MODULE_SCOPE` was enforced on `/api/v1/cases` and nowhere else, and
+`case:read` is held by all three field roles. A teacher was correctly refused a
+health *case* and could fetch the photograph attached to it, the recording of
+the mother describing symptoms, the transcript and the conversation — the
+attachment being the more sensitive half. Scope is now applied in
+`core/scope.ts` to files, interactions, audio and sessions. A non-owner media
+read is also audited: reading the directory was recorded as "the cheapest way to
+exfiltrate citizen contacts", and downloading a child's photograph was recorded
+nowhere.
+
+**V-07 — the privileged account actions did not ask for the second factor.**
+Setting a vendor API key required step-up; minting an administrator and
+irreversibly erasing an account did not, which is the wrong way round. An
+attacker riding a hijacked administrator session does not want the keys — they
+want a second administrator with a PIN they chose, which survives the first
+account being suspended. Both now step up.
+
+**V-08 — a reflected request id could turn any channel endpoint into a 500.**
+`X-Request-Id` was echoed into the response with no length limit and no
+character filter. Node refuses CR/LF in a header value, so this was never
+response splitting, but it was a public way to force an error; and the logged
+trace id was length-bounded without being character-filtered, which is the
+newline that forges a log line. Both now accept only id-shaped values.
+
+**V-09 — the review introduced a hole of its own, and a test caught it.** Worth
+recording because it is the most instructive thing here. Making `verifyPin`
+asynchronous left one call site un-awaited:
+
+    if (!verifyPin(body.pin, account.pinHash)) throw badRequest(…)
+
+`!` accepts any value and a Promise is always truthy, so `!promise` is always
+false: the PIN check on self-service account deletion was **silently disabled**,
+and `tsc` reported nothing, because the code is perfectly well typed. The
+account-boundary suite caught it within minutes. The lesson is not "be careful";
+it is that the type checker cannot see this class, so
+`@typescript-eslint/no-misused-promises` is now enabled with type-aware parsing.
+It was clean across all of `src` on the first run, and it catches the pattern.
+
+**V-10 — nine advisories in the production dependency tree, two high.** CI's own
+`npm audit --omit=dev --audit-level=high` was red. `npm audit fix --force`
+proposed exceljs@1.7.0 — three major versions back — to fix a Zip Slip this
+platform cannot reach, because nothing here ever reads an archive. Instead:
+`unzipper` and `glob` pinned to their patched releases through `overrides`, and
+Next moved 16.4.3 → 16.4.6 (the advisory covered ≤ 16.4.4). Production tree now
+reports **0 vulnerabilities** with no downgrade. The reachability argument is
+asserted rather than written down, so it stays true.
+
+**Checked and found sound**, recorded so the next review need not redo it: SQL
+injection (drizzle parameterises every `sql` template, including the ILIKE and
+`to_tsquery` paths, and a malformed full-text query falls back rather than
+erroring); XSS (`jsonLdScript` escapes `<`, `>`, `&` and the line separators;
+the one `dangerouslySetInnerHTML` renders repo-authored markdown with no write
+API); SSRF on the Twilio recording download (host check uses `url.hostname`, so
+the userinfo trick fails, and only Twilio can issue the redirect); the user
+serialiser (a whitelist — no `pinHash`, no `mfaSecret`); AES-256-GCM (fresh
+12-byte IV per value, tag verified, HKDF domain separation per purpose, no nonce
+reuse); `safeNextPath`; the bootstrap endpoint; CORS (none set, same-origin
+only); and object ownership on interactions, notifications and sessions.
+
+- **Status** FIXED. 50 cases in `tests/vulnerabilities.test.ts`, each proved to
+  fail when its fix is reverted.
+
+---
+
 ## Observations that are not defects
 
 - `/api/v1/auth/me` answers 401 to a first-time visitor. A client discovering

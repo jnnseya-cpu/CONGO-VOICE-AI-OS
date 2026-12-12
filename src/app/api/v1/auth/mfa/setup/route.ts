@@ -10,7 +10,7 @@ import { readPhone } from "@server/core/phone";
 export const GET = handle({ auth: true, registered: true }, async ({ db, user }) => {
   const [u] = await db.select({ mfaEnabled: schema.users.mfaEnabled }).from(schema.users).where(eq(schema.users.id, user.userId));
   if (!u) throw notFound();
-  return { enabled: u.mfaEnabled, required: mfaRequiredFor(user.role), stepUp: await stepUpStatus(user.userId, user.role) };
+  return { enabled: u.mfaEnabled, required: mfaRequiredFor(user.role), stepUp: await stepUpStatus(user.userId, user.role, new Date(), user.iat) };
 });
 
 /**
