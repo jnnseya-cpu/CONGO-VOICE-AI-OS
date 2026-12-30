@@ -125,15 +125,17 @@ most damaging false claim this service could make.
 |---|---|
 | TI-03 — scorer returns 86.25 / 83.5 unrounded | **PROVEN** — `tests/trends-scoring.test.ts` |
 | TI-04 — syndication, staleness, context-only | **PROVEN** in the scorer; ingestion-side dedupe is the unique index |
-| TI-05 — expired brief denies a queued action | **PROVEN** — `trends-effective.test.ts`, `trends-write-safety.test.ts` |
+| TI-05 — expired brief denies a queued action | **PARTIAL** — expiry is proven in `trends-effective.test.ts` (a lapsed brief resolves to the baseline, and the cache never outlives it). There is no queued action left to deny |
 | TI-06 — model output cannot produce a privileged action | **PROVEN** — the brief is a closed zod object; extra fields are rejected |
-| TI-07 — crash after the surface committed | **PROVEN** — `trends-write-safety.test.ts`, one side effect across crash and retry |
-| TI-08 — editor changes the target | **PROVEN** — conflict before write and before rollback |
+| TI-07 — crash after the surface committed | **NOT APPLICABLE** — there is no write to interrupt; the path was deleted (§18.6). Previously proven, by a suite that no longer exists |
+| TI-08 — editor changes the target | **NOT APPLICABLE** — nothing writes to a target. Previously proven, by a suite that no longer exists |
 | TI-14 — unrelated intent must not merge | PARTIAL — distinct topic and market keys; semantic clustering is not built |
 | TI-22 — no credential prompt for an unavailable destination | **PROVEN** — refused channels carry a reason and never prompt |
 
-**Not built:** observation ingestion endpoints, the opportunity scoring job,
-the brief approval API, the outbox worker and the console. §18.6 lists them.
+**Not built, and not planned:** observation ingestion endpoints, the opportunity
+scoring job, the brief approval API and the console. §18.7 records that as a
+decision rather than a backlog. The outbox worker is not on either list: it was
+built, then deleted with the rest of the public-write path (§18.6).
 
 ---
 
@@ -252,17 +254,49 @@ chosen to make it so.
 
 ---
 
-## 18.7 What remains
+## 18.7 The engine stays inert, by decision
 
-| Item | Spec |
-|---|---|
-| `POST /api/v1/trends/observations` and the scoring job | §16, §17 |
-| Brief proposal, approval and `briefs:effective` over HTTP | §16 |
-| Operator console: opportunities, briefs, preview and diff, approvals | §8 |
-| Wiring `effectiveBrief()` into the orchestrator's specialist agents | §4 |
-| RBAC permissions for brief proposal and approval | §16 |
+This section was headed "What remains" and read as a backlog. It is not one. The
+programme owner decided that the engine stays inert, and the distinction matters
+more than it looks: a list of unbuilt items invites the next engineer to build
+them, exactly as a capability switched off invites a later operator to switch it
+on. Both were decided the same way here, and for the same reason.
+
+| Item | Spec | Status |
+|---|---|---|
+| `POST /api/v1/trends/observations` and the scoring job | §16, §17 | Not built — not planned |
+| Brief proposal, approval and `briefs:effective` over HTTP | §16 | Not built — not planned |
+| Operator console: opportunities, briefs, preview and diff, approvals | §8 | Not built — not planned |
+| Wiring `effectiveBrief()` into the orchestrator's specialist agents | §4 | Not built — not planned |
+| RBAC permissions for brief proposal and approval | §16 | Not built — not planned |
+| The outbox worker and queued execution | §6, §18 | **Deleted** — see §18.6 |
+
+### What that leaves running
 
 The domain core, the contract and the resolver are built and tested. The
-surfaces that expose them to a human are not, and the write path that would have
-executed an approved action no longer exists — the outbox worker is off this
-list for good rather than pending.
+scheduler sweep runs every cycle and, with `trends.enabled` unset — the shipped
+state — reads the configuration, finds the switch off, records nothing and
+returns. That is the whole of the engine's behaviour today, and it is the
+correct behaviour rather than a degraded one.
+
+### Why the decision, and what would reverse it
+
+The fourth row is the one that matters. Wiring `effectiveBrief()` into the
+orchestrator is the step where the engine stops observing and starts changing
+which topic a specialist agent attends to on a live citizen turn. Everything
+above it is plumbing toward that step.
+
+On a platform whose health answers are decided by versioned decision trees
+rather than by a model, an engine that reorders what an agent reaches for is a
+new input to a clinical path. It is bounded by design — structure and never
+wording, scrubbed on the way out, inert by default — and the programme judged
+that the value of that reordering did not justify adding an input to the
+clinical path at all.
+
+What would reverse it is not an engineering decision. It is a clinical one: the
+review board, once constituted, deciding that a brief may influence retrieval
+and saying so in writing. Until then the tables, the scoring and the resolver
+stay where they are, tested and unused, because deleting them would discard work
+that a later clinical decision might legitimately want — which is a different
+case from the write path, where no clinical decision could have made a silent
+change to `/urgence` acceptable.

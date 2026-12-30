@@ -462,6 +462,50 @@ the patchable-field allowlist, the `brief_actions` outbox table, and the
 
 ---
 
+## D-13 — The trend engine stays inert, by decision rather than by omission
+
+Not a defect. Recorded for the same reason as D-12: a reduction of scope that a
+later reader would otherwise mistake for unfinished work.
+
+Three pieces would have taken the engine from observing to acting — observation
+ingestion, the opportunity scoring job, and the call site wiring
+`effectiveBrief()` into the orchestrator's specialist agents. The programme owner
+decided not to build them. `docs/ai-os/18-trend-intelligence.md` §18.7 was headed
+"What remains" and read as a backlog; it now records the decision, with every row
+marked "not built — not planned".
+
+- **Why this is worth a record.** A list of unbuilt items invites the next
+  engineer to build them, exactly as a capability switched off invites a later
+  operator to switch it on. The same reasoning produced D-12, and the same
+  reasoning applies here: an intention that is not written down is
+  indistinguishable from an oversight to everyone but whoever remembers it.
+- **Which row carries the weight.** The orchestrator call site. It is the step
+  where the engine stops observing and starts changing which topic a specialist
+  agent attends to on a live citizen turn. On a platform whose health answers are
+  decided by versioned decision trees rather than by a model, that is a new input
+  to a clinical path — bounded by design (structure never wording, scrubbed on
+  the way out, inert by default), and judged not worth adding at all.
+- **What would reverse it.** Not an engineering decision: a clinical one. The
+  review board, once constituted, deciding in writing that a brief may influence
+  retrieval.
+- **Why the code stays rather than following the write path into deletion.** The
+  scoring, the contract and the resolver are tested and unused, and a later
+  clinical decision might legitimately want them. That is the difference from the
+  write path, where no clinical decision could have made a silent change to a
+  published `/urgence` page acceptable — so that one was deleted and this one is
+  not.
+- **Corrected while recording this.** The §18.5 conformance table still cited
+  `trends-write-safety.test.ts` as proving TI-07 and TI-08 — a crash after the
+  surface committed, and an editor changing the target mid-flight. Both were
+  genuinely proven until D-12 deleted the machinery and replaced that suite with
+  an absence suite, after which the citation was stale and the table claimed
+  proof that no longer existed. Both rows now read NOT APPLICABLE and say what
+  happened. TI-05 is downgraded to PARTIAL for the same reason: the expiry half
+  is still proven, and there is no queued action left to deny.
+- **Status** DONE, by decision of the programme owner.
+
+---
+
 ## Observations that are not defects
 
 - `/api/v1/auth/me` answers 401 to a first-time visitor. A client discovering
