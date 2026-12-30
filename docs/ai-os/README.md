@@ -57,7 +57,7 @@ development banks — without ever touching a citizen's money.
 | Tests | 2 106 in 103 files, ≈570 s | `npm test` |
 | Public pages | 17 | `src/app/(public)/` |
 | Application pages | 27 | `src/app/(app)/` |
-| Blog articles | 30 | `content/blog/`, each ≥ 90/100 on the SEO gate |
+| Blog articles | 33 | `content/blog/`, each ≥ 90/100 on the SEO gate |
 
 ## How to read this set
 

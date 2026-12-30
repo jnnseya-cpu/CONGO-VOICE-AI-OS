@@ -64,6 +64,18 @@ The programme has a public, indexable surface separate from the operating system
 - `docs/SEO.md` — search and answer-engine machinery, the scoring rubric, and the off-site work no codebase can do.
 - `docs/LANGUAGES.md` — language coverage, learning loop, quality gates.
 - `docs/PROJECT_REQUIREMENTS.md` — the founding brief, preserved.
+- `docs/SECURITY.md` — what is actually true of this codebase, what is not, and what only the deployment can decide. Including the weaknesses it still carries.
+
+## How the platform is held
+
+Four mechanisms, because tests alone do not notice a platform getting quietly smaller or quietly weaker.
+
+- **`npm test`** — 2 106 cases across 103 files, all offline. The deterministic safety layer is held to a higher coverage threshold than the rest.
+- **`npm run lock:check`** — the inventory lock. Every surface the platform exposes — tables, routes, roles, permissions, agents, scheduler steps, objectives, languages, documents — is recorded in `inventory.lock.json`, and the twelve files of the deterministic safety layer are content-hashed. The suite proves that what exists behaves; this proves it still exists. Declare an intended change with `npm run lock`.
+- **`npm run autofix`** — automated repair, bounded so that it cannot repair by weakening. It holds two repairs that cannot change behaviour, reads back the diff it produced, and reverts in full if that diff touches the safety layer or introduces a suppression, a skipped test or a lowered threshold. The type checker, the tests, the migrations and the lock have no automated repair at all.
+- **Security review** — a deliberate sweep of the whole system against a threat model, not a diff. The December 2026 review found ten exploitable weaknesses in code that already passed every gate above, closed all ten, and gave each a regression test verified to fail when the fix is reverted. One of the ten was introduced by the review itself and caught by a test rather than by any gate. `docs/SECURITY.md` carries the findings and, as it always has, the statement that no system is impenetrable.
+
+Still outstanding and stated as such: no runtime intrusion detection, and no independent penetration test.
 
 ## Product standard
 The platform must feel like a national digital-inclusion infrastructure, a voice-first public-service operating system, a live intelligence layer for rural Congo, a decision engine for government, NGOs and communities, and a practical tool for citizens usually excluded from digital systems. Deterministic safety and human accountability govern the AI: red flags, escalation and risk thresholds are code and configuration; models understand, explain and summarise.

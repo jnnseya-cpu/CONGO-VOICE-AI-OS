@@ -238,6 +238,30 @@ export default function GouvernancePage() {
         </Callout>
       </Section>
 
+      <Section
+        eyebrow="Sécurité applicative"
+        title="Ce que le programme cherche dans son propre code, et ce qu'il y a trouvé"
+        lead="Une revue de sécurité délibérée porte sur le système entier et non sur les dernières modifications. Celle de décembre 2026 a trouvé dix faiblesses exploitables dans un code qui franchissait déjà toutes les barrières automatiques sans erreur."
+      >
+        <Prose>
+          <p>
+            Les dix sont corrigées. Chacune est accompagnée d&apos;un test dont on a vérifié qu&apos;il échoue lorsqu&apos;on annule le correctif&nbsp;: c&apos;est la différence entre une correction prouvée et une correction affirmée. Les deux plus graves touchaient la disponibilité du service — une vérification de code PIN qui pouvait empêcher le serveur de répondre à toute autre demande, y compris une alerte en cours — et la double authentification, dont la vérification était rattachée au compte plutôt qu&apos;à la session.
+          </p>
+          <p>
+            Une onzième faiblesse a été introduite par la revue elle-même et détectée par un test, non par une barrière automatique. Le programme le publie parce que c&apos;est l&apos;information la plus utile de l&apos;exercice&nbsp;: les outils de vérification ne voient pas tout, et une équipe qui prétend le contraire ne cherche plus.
+          </p>
+          <p>
+            Le détail des catégories de défaut, de la méthode et de ce qui reste ouvert figure dans l&apos;article{" "}
+            <Link href="/blog/revue-securite-vulnerabilites-corrigees">« Revue de sécurité&nbsp;: dix failles trouvées et corrigées »</Link>. Les faiblesses publiées sont fermées, et seules des catégories sont décrites, jamais un mode opératoire.
+          </p>
+        </Prose>
+        <Callout tone="warn" title="Ce que cette revue ne permet pas d'affirmer">
+          <p>
+            Aucun système n&apos;est inviolable, et le programme ne l&apos;écrira pas. Deux manques subsistent et sont nommés tels quels&nbsp;: il n&apos;existe pas de <strong>détection d&apos;intrusion en temps réel</strong> — les échecs de connexion et les refus d&apos;autorisation sont enregistrés et dénombrables, mais rien ne les surveille pendant qu&apos;ils se produisent — et aucun <strong>test d&apos;intrusion indépendant</strong> n&apos;a encore été conduit. Une revue interne, aussi méthodique soit-elle, reste une équipe qui examine son propre travail.
+          </p>
+        </Callout>
+      </Section>
+
       <Section tone="white" eyebrow="Publication" title="Ce qu'il faut franchir pour changer une règle, une consigne ou un modèle">
         <Prose>
           <ol>
