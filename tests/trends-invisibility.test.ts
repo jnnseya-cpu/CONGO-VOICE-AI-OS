@@ -118,22 +118,29 @@ describe("the engine adds no surface a user could reach", () => {
 });
 
 describe("every effect a person could notice is off by default", () => {
-  it("defaults all three switches to inert", () => {
+  it("defaults both switches to inert", () => {
     expect(TRENDS_DEFAULTS[TRENDS_CONFIG.enabled]).toBe(false);
     expect(TRENDS_DEFAULTS[TRENDS_CONFIG.influenceAgents]).toBe(false);
-    expect(TRENDS_DEFAULTS[TRENDS_CONFIG.allowPublicWrites]).toBe(false);
   });
 
   it("stays inert when configuration is empty", () => {
     expect(resolveState({})).toEqual(INERT_STATE);
   });
 
-  it("cannot have public writes enabled without the master switch", () => {
-    // A single key flipped in isolation must not start changing published
-    // pages, which every citizen would see at once.
-    const state = resolveState({ [TRENDS_CONFIG.allowPublicWrites]: true });
-    expect(state.allowPublicWrites).toBe(false);
+  it("cannot be switched on one key at a time", () => {
+    /*
+     * This case used to read "cannot have public writes enabled without the
+     * master switch". There is no public-write switch any more, and no
+     * machinery for one to govern: the capability was deleted rather than
+     * defaulted off. What the case still has to prove is the general rule —
+     * a single key flipped in isolation turns nothing on.
+     *
+     * The absence itself is asserted in tests/trends-write-safety.test.ts,
+     * including that restoring the old key from an old runbook yields nothing.
+     */
+    const state = resolveState({ [TRENDS_CONFIG.influenceAgents]: true });
     expect(state.enabled).toBe(false);
+    expect(state.influenceAgents).toBe(false);
   });
 
   it("enables only what is asked for", () => {
@@ -143,7 +150,6 @@ describe("every effect a person could notice is off by default", () => {
     });
     expect(state.enabled).toBe(true);
     expect(state.influenceAgents).toBe(true);
-    expect(state.allowPublicWrites).toBe(false);
   });
 
   it("treats a non-boolean as off rather than truthy", () => {

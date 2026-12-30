@@ -1,453 +1,149 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { readFileSync, readdirSync, statSync } from "node:fs";
+import { join } from "node:path";
 
-import {
-  actionKey,
-  executePatch,
-  reconcile,
-  refusalReason,
-  rollbackPatch,
-  type ExecutionGuards,
-  type PatchResult,
-  type Receipt,
-  type SurfaceAdapter,
-  type SurfaceAsset,
-} from "@server/ai/trends/actions";
-import {
-  MIN_COHORT,
-  OutcomeLedger,
-  UNOBSERVABLE_OUTCOMES,
-  recommend,
-  reportCaveatFr,
-} from "@server/ai/trends/measurement";
+import { describe, expect, it } from "vitest";
+
+import { BRIEF_CHANNELS, CHANNEL_REGISTRY, planChannels } from "@server/ai/trends/channels";
+import { INERT_STATE, TRENDS_CONFIG, TRENDS_DEFAULTS, resolveState } from "@server/ai/trends/invisibility";
+import { schema } from "@server/db/client";
 
 /**
- * Write safety and recovery. Trend Intelligence §18, scenarios TI-07 and TI-08.
+ * The platform cannot write to a page a citizen reads. Not "does not" — cannot.
  *
- * The situations worth testing are the ones a real surface will not reproduce
- * on demand: a write that commits and then loses its connection, and an editor
- * who changes the page between approval and execution.
+ * This file used to test how a write to a published page was applied, how it
+ * recovered from a crash that committed on one side, how it detected an editor's
+ * concurrent edit, and how it rolled back. All of that worked, and all of it has
+ * been deleted: the programme chose to remove the capability rather than keep it
+ * behind a switch that defaulted to off.
  *
- * They matter more here than in a commercial deployment. This platform's public
- * pages include `/urgence`, and two uncoordinated writers on an emergency page
- * is not an embarrassment.
+ * The reasoning is worth keeping where the code was. A silent change to a
+ * published page is the one way an invisible subsystem becomes visible to every
+ * citizen at once, `/urgence` among them, and the page somebody reaches at three
+ * in the morning about a convulsing child is not a surface to optimise. Switched
+ * off, that capability is a configuration a later operator can reverse without
+ * ever learning why it was off. Deleted, it is a fact about the code.
+ *
+ * So these tests assert an absence, which is the harder thing to keep true. An
+ * absence has no behaviour to exercise: it can only be checked by looking for
+ * the machinery and failing when it reappears.
  */
 
-class FakeSurface implements SurfaceAdapter {
-  readonly supportsReconciliation = true;
-  private assets = new Map<string, SurfaceAsset>();
-  private receipts = new Map<string, Receipt>();
-  failAfterCommit = false;
-  unavailable = false;
-  appliedCalls = 0;
+const root = new URL("..", import.meta.url).pathname;
+const read = (relative: string): string => readFileSync(join(root, relative), "utf8");
 
-  seed(assetId: string, fields: Record<string, string>): void {
-    this.assets.set(assetId, { assetId, revision: "rev-1", fields: { ...fields } });
-  }
-
-  private next(revision: string): string {
-    return `rev-${Number(revision.split("-")[1]) + 1}`;
-  }
-
-  /** An editor changing the page outside the system. */
-  editOutOfBand(assetId: string, fields: Record<string, string>): void {
-    const asset = this.assets.get(assetId);
-    if (asset === undefined) throw new Error("unknown asset");
-    this.assets.set(assetId, {
-      assetId,
-      revision: this.next(asset.revision),
-      fields: { ...asset.fields, ...fields },
-    });
-  }
-
-  async getAsset(assetId: string): Promise<SurfaceAsset | null> {
-    return this.assets.get(assetId) ?? null;
-  }
-
-  async applyPatch(
-    assetId: string,
-    expectedRevision: string,
-    fields: Record<string, string>,
-    key: string,
-  ): Promise<PatchResult> {
-    if (this.unavailable) throw new Error("surface indisponible");
-    const held = this.receipts.get(key);
-    if (held?.state === "applied") {
-      return { outcome: "applied", revision: held.revision, receipt: key };
+function filesUnder(dir: string, match: RegExp): string[] {
+  const out: string[] = [];
+  const visit = (current: string): void => {
+    for (const entry of readdirSync(current)) {
+      const full = join(current, entry);
+      if (statSync(full).isDirectory()) visit(full);
+      else if (match.test(full)) out.push(full);
     }
-    const asset = this.assets.get(assetId);
-    if (asset === undefined) return { outcome: "rejected", detailFr: "page inconnue" };
-    if (asset.revision !== expectedRevision) {
-      return { outcome: "conflict", revision: asset.revision, detailFr: "révision différente" };
-    }
-    const previousFields = Object.fromEntries(
-      Object.keys(fields).map((k) => [k, asset.fields[k] ?? ""]),
-    );
-    const revision = this.next(asset.revision);
-    this.assets.set(assetId, { assetId, revision, fields: { ...asset.fields, ...fields } });
-    this.receipts.set(key, { actionKey: key, state: "applied", revision });
-    this.appliedCalls += 1;
-    if (this.failAfterCommit) {
-      // The write landed; the caller will not hear about it. TI-07 exactly.
-      throw new Error("connexion perdue après l'écriture");
-    }
-    return { outcome: "applied", revision, receipt: key, previousFields };
-  }
-
-  async getReceipt(key: string): Promise<Receipt> {
-    if (this.unavailable) return { actionKey: key, state: "unknown" };
-    return this.receipts.get(key) ?? { actionKey: key, state: "not_found" };
-  }
-
-  async restorePatch(
-    assetId: string,
-    expectedAppliedRevision: string,
-    previousFields: Record<string, string>,
-    key: string,
-  ): Promise<PatchResult> {
-    const held = this.receipts.get(key);
-    if (held?.state === "applied") {
-      return { outcome: "applied", revision: held.revision, receipt: key };
-    }
-    const asset = this.assets.get(assetId);
-    if (asset === undefined) return { outcome: "rejected", detailFr: "page inconnue" };
-    if (asset.revision !== expectedAppliedRevision) {
-      return { outcome: "conflict", revision: asset.revision };
-    }
-    const revision = this.next(asset.revision);
-    this.assets.set(assetId, {
-      assetId,
-      revision,
-      fields: { ...asset.fields, ...previousFields },
-    });
-    this.receipts.set(key, { actionKey: key, state: "applied", revision });
-    return { outcome: "applied", revision, receipt: key };
-  }
-}
-
-const ORIGINAL = {
-  seo_title: "Urgences",
-  seo_description: "Que faire en cas d'urgence",
-  body_block: "Texte original.",
-};
-const PATCH = { seo_title: "Urgences : quoi faire tout de suite" };
-
-function guards(overrides: Partial<ExecutionGuards> = {}): ExecutionGuards {
-  return {
-    platformFrozen: false,
-    briefIsFresh: true,
-    briefVersion: 3,
-    approvedBriefVersion: 3,
-    policyVersion: 5,
-    approvedPolicyVersion: 5,
-    approvalHash: "h1",
-    currentCanonicalHash: "h1",
-    author: "agent@plateforme",
-    approver: "reviseur@ministere",
-    adapterSupportsReconciliation: true,
-    clinicalReadiness: true,
-    ...overrides,
   };
+  visit(join(root, dir));
+  return out;
 }
 
-const KEY = actionKey({
-  tenantId: "t1",
-  briefVersion: 3,
-  channel: "seo",
-  actionKind: "seo_metadata_patch",
-  targetId: "page_urgence",
-  baseRevision: "rev-1",
-  patch: PATCH,
-});
-
-describe("applying an approved change", () => {
-  let surface: FakeSurface;
-  beforeEach(() => {
-    surface = new FakeSurface();
-    surface.seed("page_urgence", ORIGINAL);
-  });
-
-  it("applies and returns a receipt and the previous values", async () => {
-    const result = await executePatch(surface, {
-      assetId: "page_urgence",
-      expectedRevision: "rev-1",
-      fields: PATCH,
-      key: KEY,
-      guards: guards(),
-    });
-    expect(result.state).toBe("applied");
-    expect(result.revision).toBe("rev-2");
-    expect(result.previousFields).toEqual({ seo_title: "Urgences" });
-  });
-});
-
-describe("TI-07 — a crash after the surface committed", () => {
-  let surface: FakeSurface;
-  beforeEach(() => {
-    surface = new FakeSurface();
-    surface.seed("page_urgence", ORIGINAL);
-  });
-
-  it("recovers one side effect, not two", async () => {
-    surface.failAfterCommit = true;
-    const first = await executePatch(surface, {
-      assetId: "page_urgence",
-      expectedRevision: "rev-1",
-      fields: PATCH,
-      key: KEY,
-      guards: guards(),
-    });
-    expect(first.state).toBe("applied");
-    expect(first.detailFr).toContain("accusé");
-    expect(surface.appliedCalls).toBe(1);
-
-    // The retry a restarted worker makes, with the same deterministic key.
-    surface.failAfterCommit = false;
-    const second = await executePatch(surface, {
-      assetId: "page_urgence",
-      expectedRevision: "rev-1",
-      fields: PATCH,
-      key: KEY,
-      guards: guards(),
-    });
-    expect(second.state).toBe("applied");
-    expect(surface.appliedCalls).toBe(1);
-  });
-
-  it("stops rather than retrying when the surface cannot confirm", async () => {
-    // "unknown" is not "not found". Treating it as such is how one approved
-    // change becomes two published ones.
-    surface.unavailable = true;
-    const result = await reconcile(surface, KEY);
-    expect(result.state).toBe("reconciliation_required");
-    expect(result.detailFr).toContain("une personne doit trancher");
-  });
-
-  it("allows a retry when the surface is certain it never saw the key", async () => {
-    const result = await reconcile(surface, "ak_jamais_envoyee");
-    expect(result.state).toBe("failed");
-    expect(result.detailFr).toContain("nouvelle tentative possible");
-  });
-});
-
-describe("TI-08 — an editor changes the page", () => {
-  let surface: FakeSurface;
-  beforeEach(() => {
-    surface = new FakeSurface();
-    surface.seed("page_urgence", ORIGINAL);
-  });
-
-  it("conflicts before writing, leaving the editor's work intact", async () => {
-    surface.editOutOfBand("page_urgence", { seo_title: "Titre choisi par l'éditeur" });
-    const result = await executePatch(surface, {
-      assetId: "page_urgence",
-      expectedRevision: "rev-1",
-      fields: PATCH,
-      key: KEY,
-      guards: guards(),
-    });
-    expect(result.state).toBe("conflict");
-    const asset = await surface.getAsset("page_urgence");
-    expect(asset?.fields.seo_title).toBe("Titre choisi par l'éditeur");
-  });
-
-  it("conflicts on rollback when the page moved on after publication", async () => {
-    const applied = await executePatch(surface, {
-      assetId: "page_urgence",
-      expectedRevision: "rev-1",
-      fields: PATCH,
-      key: KEY,
-      guards: guards(),
-    });
-    surface.editOutOfBand("page_urgence", { body_block: "réécrit par l'éditeur" });
-    const result = await rollbackPatch(surface, {
-      assetId: "page_urgence",
-      appliedRevision: applied.revision ?? "",
-      previousFields: applied.previousFields ?? {},
-      key: "rb_1",
-    });
-    expect(result.state).toBe("conflict");
-    expect(result.detailFr).toContain("résolution manuelle");
-  });
-
-  it("restores only the fields the action owned", async () => {
-    const applied = await executePatch(surface, {
-      assetId: "page_urgence",
-      expectedRevision: "rev-1",
-      fields: PATCH,
-      key: KEY,
-      guards: guards(),
-    });
-    const result = await rollbackPatch(surface, {
-      assetId: "page_urgence",
-      appliedRevision: applied.revision ?? "",
-      previousFields: applied.previousFields ?? {},
-      key: "rb_1",
-    });
-    expect(result.state).toBe("applied");
-    const asset = await surface.getAsset("page_urgence");
-    expect(asset?.fields.seo_title).toBe("Urgences");
-    expect(asset?.fields.body_block).toBe("Texte original.");
-  });
-});
-
-describe("every guard runs again at execution time", () => {
-  let surface: FakeSurface;
-  beforeEach(() => {
-    surface = new FakeSurface();
-    surface.seed("page_urgence", ORIGINAL);
-  });
-
-  it.each([
-    [{ platformFrozen: true }, "gelée"],
-    [{ clinicalReadiness: false }, "quorum"],
-    [{ briefIsFresh: false }, "expiré"],
-    [{ briefVersion: 4 }, "changé de version"],
-    [{ policyVersion: 6 }, "politique a changé"],
-    [{ currentCanonicalHash: "h2" }, "modifié après l'approbation"],
-    [{ approver: "agent@plateforme" }, "deux personnes différentes"],
-    [{ adapterSupportsReconciliation: false }, "reste en brouillon"],
-  ])("refuses before any write: %o", async (override, expected) => {
-    const result = await executePatch(surface, {
-      assetId: "page_urgence",
-      expectedRevision: "rev-1",
-      fields: PATCH,
-      key: KEY,
-      guards: guards(override as Partial<ExecutionGuards>),
-    });
-    expect(result.state).toBe("refused");
-    expect(result.detailFr).toContain(expected);
-    expect(surface.appliedCalls).toBe(0);
-  });
-
-  it("puts the review board's quorum ahead of everything but a freeze", () => {
-    // This platform's own gate, inserted into the specification's order: no
-    // citizen-facing change while the clinical board lacks quorum.
-    expect(refusalReason(guards({ clinicalReadiness: false }))).toContain("quorum");
-  });
-
-  it("still permits an authorised rollback while frozen", async () => {
-    const applied = await executePatch(surface, {
-      assetId: "page_urgence",
-      expectedRevision: "rev-1",
-      fields: PATCH,
-      key: KEY,
-      guards: guards(),
-    });
-    const result = await rollbackPatch(surface, {
-      assetId: "page_urgence",
-      appliedRevision: applied.revision ?? "",
-      previousFields: applied.previousFields ?? {},
-      key: "rb_1",
-    });
-    expect(result.state).toBe("applied");
-  });
-
-  it("refuses a rollback once the recovery window has closed", async () => {
-    const result = await rollbackPatch(surface, {
-      assetId: "page_urgence",
-      appliedRevision: "rev-2",
-      previousFields: { seo_title: "x" },
-      key: "rb_2",
-      recoveryWindowOpen: false,
-    });
-    expect(result.state).toBe("refused");
-  });
-
-  it("refuses a patch touching a field outside the v1 allowlist", async () => {
-    const result = await executePatch(surface, {
-      assetId: "page_urgence",
-      expectedRevision: "rev-1",
-      fields: { canonical: "/ailleurs" },
-      key: KEY,
-      guards: guards(),
-    });
-    expect(result.state).toBe("refused");
-    expect(surface.appliedCalls).toBe(0);
-  });
-});
-
-describe("measurement says what it cannot know", () => {
-  it("returns no rate at all below the cohort floor", () => {
-    const ledger = new OutcomeLedger();
-    for (let i = 0; i < 5; i += 1) {
-      ledger.record({
-        outcomeRef: `e${i}`,
-        kind: "eligible",
-        name: "interaction_eligible",
-        occurredAt: new Date(),
-      });
+describe("no channel that publishes is available", () => {
+  it("refuses every channel that would reach a citizen", () => {
+    /*
+     * `seo` and `owned_placement` were the two available channels, and the two
+     * the specification's own release gate leaned on, precisely because the
+     * platform owns those pages and a change to them is reversible. Reversible
+     * is not the same as harmless when the reader is looking for an emergency
+     * instruction.
+     */
+    for (const channel of ["seo", "owned_placement", "lifecycle", "paid"] as const) {
+      const entry = CHANNEL_REGISTRY.find((c) => c.channel === channel);
+      expect(entry, `${channel} must be registered`).toBeDefined();
+      expect(entry!.availability, `${channel} must be refused by policy`).toBe("refused_by_policy");
     }
-    const report = ledger.report({ conversionName: "escalation_acknowledged" });
-    expect(report.rate).toBeNull();
-    expect(report.sampleStatusFr).toContain("Preuve insuffisante");
-    expect(recommend(report)).toBe("continue_observing");
   });
 
-  it("uses the same sufficiency floor as the service objectives", () => {
-    // One rule, so the two cannot drift apart.
-    expect(MIN_COHORT).toBe(30);
+  it("leaves no channel marked available at all", () => {
+    const available = CHANNEL_REGISTRY.filter((c) => c.availability === "available").map((c) => c.channel);
+    expect(
+      available,
+      `a channel marked available can execute: ${available.join(", ")}`,
+    ).toEqual([]);
   });
 
-  it("rejects a duplicate outcome rather than inflating the denominator", () => {
-    const ledger = new OutcomeLedger();
-    const event = {
-      outcomeRef: "o1",
-      kind: "conversion" as const,
-      name: "escalation_acknowledged",
-      occurredAt: new Date(),
-    };
-    expect(ledger.record(event)).toBe(true);
-    expect(ledger.record(event)).toBe(false);
-    expect(ledger.size).toBe(1);
-  });
-
-  it("labels an uncontrolled result observational every time it is shown", () => {
-    const ledger = new OutcomeLedger();
-    for (let i = 0; i < 40; i += 1) {
-      ledger.record({
-        outcomeRef: `e${i}`,
-        kind: "eligible",
-        name: "interaction_eligible",
-        occurredAt: new Date(),
-      });
+  it("keeps every channel of the contract registered, refused rather than absent", () => {
+    // A channel that is present and refused states a policy. One that is simply
+    // missing from the registry states nothing, and a brief naming it would
+    // fall through a gap rather than be refused.
+    for (const channel of BRIEF_CHANNELS) {
+      expect(CHANNEL_REGISTRY.some((c) => c.channel === channel), `${channel} unregistered`).toBe(true);
     }
-    for (let i = 0; i < 6; i += 1) {
-      ledger.record({
-        outcomeRef: `c${i}`,
-        kind: "conversion",
-        name: "escalation_acknowledged",
-        occurredAt: new Date(),
-      });
-    }
-    const report = ledger.report({ conversionName: "escalation_acknowledged" });
-    expect(report.rate).toBeCloseTo(0.15, 10);
-    expect(report.observational).toBe(true);
-    expect(reportCaveatFr(report)).toContain("observationnel");
   });
 
-  it("recommends a rollback on any guardrail breach, whatever the rate", () => {
-    const ledger = new OutcomeLedger();
-    for (let i = 0; i < 40; i += 1) {
-      ledger.record({
-        outcomeRef: `e${i}`,
-        kind: "eligible",
-        name: "interaction_eligible",
-        occurredAt: new Date(),
-      });
-    }
-    ledger.record({
-      outcomeRef: "g1",
-      kind: "guardrail",
-      name: "escalade_non_aboutie",
-      occurredAt: new Date(),
-    });
-    expect(recommend(ledger.report({ conversionName: "escalation_acknowledged" }))).toBe(
-      "roll_back",
+  it("produces no draft for a refused channel, because a draft implies an intention to send", () => {
+    const plan = planChannels(["seo", "owned_placement", "paid", "organic_social"]);
+    expect(plan.live).toEqual([]);
+    expect(plan.draftOnly).toEqual(["organic_social"]);
+    expect(plan.refused.map((r) => r.channel).sort()).toEqual(["owned_placement", "paid", "seo"]);
+  });
+});
+
+describe("the machinery that applied a change is gone", () => {
+  it("has no module that executes, reconciles or rolls back a patch", () => {
+    const offenders = filesUnder("src/server/ai/trends", /\.ts$/).filter((file) =>
+      /executePatch|rollbackPatch|applyPatch|SurfaceAdapter/.test(readFileSync(file, "utf8")),
     );
+    expect(
+      offenders.map((f) => f.slice(root.length)),
+      "the public-write path was deleted; this is it coming back",
+    ).toEqual([]);
   });
 
-  it("names what the platform cannot observe, so nobody reports it", () => {
-    expect(Object.keys(UNOBSERVABLE_OUTCOMES)).toContain("clinical_outcome");
-    expect(UNOBSERVABLE_OUTCOMES.clinical_outcome).toContain("ne l'observe pas");
+  it("declares no live action kind", () => {
+    /*
+     * Comments stripped first. The file explains what was removed and names the
+     * removed constants in doing so, which is the most useful paragraph in it —
+     * the third time in this codebase that a rule reading prose as code would
+     * have been satisfied by deleting an explanation.
+     */
+    const code = read("src/server/ai/trends/channels.ts")
+      .split("\n")
+      .map((line) => line.replace(/\/\*.*?\*\//g, " ").replace(/\/\/.*$/, " ").replace(/^\s*\*.*$/, " "))
+      .join("\n");
+    // Live kinds were `seo_metadata_patch` and `owned_content_patch`. A draft is
+    // the whole output of this engine now.
+    expect(code).not.toMatch(/LIVE_ACTION_KINDS/);
+    expect(code).not.toMatch(/seo_metadata_patch|owned_content_patch/);
+    expect(code).toContain("DRAFT_ACTION_KINDS");
+  });
+
+  it("keeps no outbox table for writes that can no longer happen", () => {
+    // An unused table with a state machine in its column comments is an
+    // invitation: the next reader finds a well-built outbox and wires to it.
+    expect("briefActions" in schema, "brief_actions must be dropped, not left empty").toBe(false);
+    expect(read("src/server/db/schema.ts")).not.toMatch(/pgTable\(\s*\n?\s*"brief_actions"/);
+  });
+});
+
+describe("the switch is gone with the capability", () => {
+  it("no longer offers a public-write configuration key", () => {
+    /*
+     * A switch that gates nothing is worse than no switch: it advertises that
+     * the capability exists somewhere and invites somebody to find it.
+     */
+    expect(Object.keys(TRENDS_CONFIG)).toEqual(["enabled", "influenceAgents"]);
+    expect(Object.values(TRENDS_CONFIG)).not.toContain("trends.allow_public_writes");
+    expect(Object.keys(TRENDS_DEFAULTS)).not.toContain("trends.allow_public_writes");
+  });
+
+  it("carries no public-write field in the runtime state", () => {
+    expect(INERT_STATE).toEqual({ enabled: false, influenceAgents: false });
+    const enabled = resolveState({ [TRENDS_CONFIG.enabled]: true, [TRENDS_CONFIG.influenceAgents]: true });
+    expect(enabled).toEqual({ enabled: true, influenceAgents: true });
+    expect("allowPublicWrites" in enabled).toBe(false);
+  });
+
+  it("cannot be re-enabled by setting the old key", () => {
+    // Somebody restoring the key from an old runbook must get nothing, not a
+    // dormant capability.
+    const state = resolveState({ [TRENDS_CONFIG.enabled]: true, "trends.allow_public_writes": true });
+    expect(state).toEqual({ enabled: true, influenceAgents: false });
   });
 });

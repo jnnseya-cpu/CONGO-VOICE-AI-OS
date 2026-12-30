@@ -32,30 +32,26 @@ import type { EffectiveBrief } from "./brief";
 /**
  * Runtime configuration keys, read from `admin_config`.
  *
- * All three default to the inert value. An operator enabling one is an audited
+ * Both default to the inert value. An operator enabling one is an audited
  * configuration change on an existing surface, not a new control panel.
+ *
+ * There were three. `trends.allow_public_writes` governed whether an approved
+ * action could change a published page, and it has been removed along with the
+ * machinery it governed: a switch that gates nothing still advertises that the
+ * capability exists and invites somebody to look for it. Nothing in this
+ * platform can write to a citizen-facing page automatically, and that is now a
+ * property of the code rather than of its configuration.
  */
 export const TRENDS_CONFIG = {
   /** Master switch. Off means the engine observes and scores, and changes nothing. */
   enabled: "trends.enabled",
   /** Whether a brief may reorder what an agent attends to. */
   influenceAgents: "trends.influence_agents",
-  /** Whether an approved action may ever change a published page. */
-  allowPublicWrites: "trends.allow_public_writes",
 } as const;
 
 export const TRENDS_DEFAULTS = {
   [TRENDS_CONFIG.enabled]: false,
   [TRENDS_CONFIG.influenceAgents]: false,
-  /**
-   * Deliberately false, and the hardest default to argue with.
-   *
-   * A silent change to a published page is the one way an invisible engine
-   * becomes visible — to every citizen at once, including on `/urgence`.
-   * Turning this on is a decision a named person makes, with the approval path
-   * in `actions.ts` still standing behind it.
-   */
-  [TRENDS_CONFIG.allowPublicWrites]: false,
 } as const;
 
 /**
@@ -202,13 +198,11 @@ export function containsBriefTrace(text: string, brief: GrowthBrief | null): boo
 export interface TrendsRuntimeState {
   enabled: boolean;
   influenceAgents: boolean;
-  allowPublicWrites: boolean;
 }
 
 export const INERT_STATE: TrendsRuntimeState = {
   enabled: false,
   influenceAgents: false,
-  allowPublicWrites: false,
 };
 
 /**
@@ -225,9 +219,6 @@ export function resolveState(config: Record<string, unknown>): TrendsRuntimeStat
   return {
     enabled: true,
     influenceAgents: read(TRENDS_CONFIG.influenceAgents),
-    // Public writes additionally require the master switch, so one key cannot
-    // be flipped in isolation to start changing published pages.
-    allowPublicWrites: read(TRENDS_CONFIG.allowPublicWrites),
   };
 }
 

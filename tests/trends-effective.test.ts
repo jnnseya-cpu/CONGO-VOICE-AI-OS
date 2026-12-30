@@ -97,7 +97,9 @@ describe("resolving an approved brief", () => {
     expect(isBaseline(result)).toBe(false);
     if (isBaseline(result)) return;
     expect(result.brief.brief_id).toBe("gb_paludisme_01");
-    expect(result.liveChannels).toEqual(["seo"]);
+    // No channel is live: every publishing channel is refused by policy, and
+    // the public-write path that carried them has been deleted.
+    expect(result.liveChannels).toEqual([]);
   });
 
   it("falls back to baseline when no brief exists", async () => {
@@ -205,8 +207,8 @@ describe("the channel narrowing", () => {
       now: NOW,
     });
     if (isBaseline(result)) throw new Error("expected a resolved brief");
-    expect(result.liveChannels).toEqual(["seo"]);
-    expect(result.refusedChannels.map((r) => r.channel).sort()).toEqual(["lifecycle", "paid"]);
+    expect(result.liveChannels).toEqual([]);
+    expect(result.refusedChannels.map((r) => r.channel).sort()).toEqual(["lifecycle", "paid", "seo"]);
   });
 });
 

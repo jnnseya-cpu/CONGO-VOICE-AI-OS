@@ -41,7 +41,7 @@ development banks — without ever touching a citizen's money.
 
 | Dimension | Count | Source of truth |
 |---|---:|---|
-| Database tables | 69 | `src/server/db/schema.ts` |
+| Database tables | 68 | `src/server/db/schema.ts` |
 | API routes | 128 | `src/app/api/**/route.ts` |
 | Provider webhooks | 9 | `src/app/api/hooks/**` |
 | Roles | 7 | `src/server/core/rbac.ts` |
@@ -54,7 +54,7 @@ development banks — without ever touching a citizen's money.
 | Scheduler jobs | 17 | `src/server/core/scheduler.ts` |
 | Service level objectives | 6 | `src/server/core/slo.ts` |
 | Citizen channels | 5 | IVR, USSD, SMS, WhatsApp, web/PWA |
-| Tests | 2 106 in 103 files, ≈570 s | `npm test` |
+| Tests | 2 080 in 104 files, ≈570 s | `npm test` |
 | Public pages | 17 | `src/app/(public)/` |
 | Application pages | 27 | `src/app/(app)/` |
 | Blog articles | 33 | `content/blog/`, each ≥ 90/100 on the SEO gate |

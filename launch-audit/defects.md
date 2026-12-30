@@ -410,6 +410,58 @@ only); and object ownership on interactions, notifications and sessions.
 
 ---
 
+## D-12 — The trend engine's public-write path, removed rather than defaulted off
+
+Not a defect. Recorded here because it is a deliberate reduction of capability,
+and the reasoning should sit where someone looking for the missing machinery
+will find it.
+
+The Trend Intelligence specification (§7) permits an approved action to change a
+surface the platform owns, and its own release gate leans on that: `seo` and
+`owned_placement` were the two available channels here, because the platform
+owns its public pages and a change to them is reversible and measurable without
+any third party. The machinery was built and tested — applying a patch,
+recovering from a crash that committed on one side, detecting an editor's
+concurrent edit, rolling back inside a recovery window, and a deterministic
+action key so an interrupted write could not become two.
+
+It has been deleted: `src/server/ai/trends/actions.ts`, the live action kinds,
+the patchable-field allowlist, the `brief_actions` outbox table, and the
+`trends.allow_public_writes` switch. The two channels are now
+`refused_by_policy`, beside `lifecycle` and `paid`.
+
+- **Why, given that it worked.** The asymmetry, not a doubt about the code. A
+  silent change to a published page is the one way an invisible subsystem
+  becomes visible to every citizen at once, `/urgence` among them. Reversible is
+  not the same as harmless when the reader is looking for an emergency
+  instruction.
+- **Why removed rather than switched off.** "Defaulted off" is a configuration a
+  later operator can reverse without ever learning why it was off; a switch that
+  gates nothing still advertises the capability and invites someone to find it.
+  Deleted is a property of the code. The table was dropped rather than left
+  empty for the same reason: an unused outbox with a state machine in its column
+  comments is an invitation to wire something to it.
+- **What replaces the tests.** The write-safety suite tested machinery that no
+  longer exists; it now asserts the absence, which is the harder thing to keep
+  true because an absence has no behaviour to exercise. Ten cases: no channel
+  available, no module executing or rolling back a patch, no live action kind,
+  no outbox table, no configuration key, and the old key restored from a runbook
+  yielding nothing. The measurement cases that shared the file outlived the
+  write path and moved to `tests/trends-measurement.test.ts`.
+- **Blast radius.** None in production code: `actions.ts` was imported only by
+  two test files, and `brief_actions` was referenced nowhere outside the schema
+  — the engine was genuinely inert, so nothing depended on the path. The
+  migration was regenerated per CLAUDE.md (68 tables), and `db:check` reports no
+  undeclared destructive statement.
+- **What this does not change.** The engine remains inert: observation
+  ingestion, the scoring job and the orchestrator call site are still unbuilt,
+  and `docs/ai-os/18-trend-intelligence.md` §18.7 still lists them. What changed
+  is that the one capability on that list which could have reached a citizen
+  directly is no longer on it.
+- **Status** DONE, by decision of the programme owner.
+
+---
+
 ## Observations that are not defects
 
 - `/api/v1/auth/me` answers 401 to a first-time visitor. A client discovering

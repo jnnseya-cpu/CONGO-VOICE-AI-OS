@@ -33,7 +33,7 @@ describe("inert by default", () => {
 
   it("resolves to the inert state when nothing is configured", async () => {
     const state = await trendsState();
-    expect(state).toEqual({ enabled: false, influenceAgents: false, allowPublicWrites: false });
+    expect(state).toEqual({ enabled: false, influenceAgents: false });
   });
 
   it("writes nothing while inert", async () => {
@@ -43,11 +43,16 @@ describe("inert by default", () => {
     expect(audits.filter((a) => a.action.startsWith("trends."))).toEqual([]);
   });
 
-  it("cannot be switched on by the public-writes key alone", async () => {
-    await setConfig(TRENDS_CONFIG.allowPublicWrites, true);
+  it("ignores a key left behind by the deleted public-write path", async () => {
+    /*
+     * `trends.allow_public_writes` governed whether an approved action could
+     * change a published page. The capability was deleted rather than left
+     * switched off, so a deployment that still carries the row — restored from
+     * a backup, or copied from an old runbook — must get nothing from it.
+     */
+    await setConfig("trends.allow_public_writes", true);
     const state = await trendsState();
-    expect(state.enabled).toBe(false);
-    expect(state.allowPublicWrites).toBe(false);
+    expect(state).toEqual({ enabled: false, influenceAgents: false });
   });
 });
 

@@ -149,20 +149,60 @@ promised — `tests/trends-invisibility.test.ts`, 28 assertions.
 
 ### Inert by default
 
-Three switches in `admin_config`, all shipping `false`:
+Two switches in `admin_config`, both shipping `false`:
 
 | Key | Off means |
 |---|---|
 | `trends.enabled` | The engine observes and scores, and changes nothing |
 | `trends.influence_agents` | No brief may reorder what an agent attends to |
-| `trends.allow_public_writes` | No approved action may ever change a published page |
 
-`allow_public_writes` cannot be enabled on its own: without the master switch
-it resolves to `false`. One key flipped in isolation must not start changing
-published pages, which every citizen would see at once — including `/urgence`.
+There were three. `trends.allow_public_writes` governed whether an approved
+action could change a published page, and it has been **removed along with the
+machinery it governed** — see "The public-write path was deleted" below. A
+switch that gates nothing still advertises that the capability exists somewhere
+and invites somebody to go looking for it.
+
+One key flipped in isolation turns nothing on: `influence_agents` without the
+master switch resolves to `false`.
 
 A configuration value that is not a boolean is treated as off. `"yes"` and `1`
 do not switch anything on.
+
+### The public-write path was deleted
+
+The specification's §7 lets an approved action change a surface the platform
+owns, and its own release gate leans on exactly that: `seo` and
+`owned_placement` were the two channels marked available here, because the
+platform owns its public pages and a change to them is reversible and
+measurable without any third party.
+
+The programme declined the capability. Not switched off — removed:
+
+| What went | Was |
+|---|---|
+| `src/server/ai/trends/actions.ts` | `executePatch`, `reconcile`, `rollbackPatch`, the `SurfaceAdapter` interface, the deterministic action key |
+| `LIVE_ACTION_KINDS` | `seo_metadata_patch`, `owned_content_patch` |
+| `V1_PATCHABLE_FIELDS` / `V1_FORBIDDEN_FIELDS` | the typed allowlist of what a patch could touch |
+| `brief_actions` | the outbox table: one row per proposed or applied patch |
+| `trends.allow_public_writes` | the switch that gated all of it |
+| `seo`, `owned_placement` | now `refused_by_policy`, like `lifecycle` and `paid` |
+
+The reasoning is the asymmetry rather than a doubt about the machinery, which
+worked and was tested against a crash that committed on one side and an editor
+who changed the page mid-flight. A silent change to a published page is the one
+way an invisible subsystem becomes visible to every citizen at once, `/urgence`
+among them, and the page somebody reads at three in the morning about a
+convulsing child is not a surface to optimise. Reversible is not the same as
+harmless when the reader is looking for an emergency instruction.
+
+Held behind a switch, that capability is a configuration a later operator can
+reverse without ever learning why it was off. Deleted, it is a property of the
+code. `tests/trends-write-safety.test.ts` now asserts the absence — no channel
+is available, no module executes or rolls back a patch, no outbox table exists,
+and restoring the old configuration key from an old runbook yields nothing.
+
+A draft is the whole output of this engine: a human reads it, and a human
+publishes it or does not.
 
 ### Structure, not wording
 
@@ -218,10 +258,11 @@ chosen to make it so.
 |---|---|
 | `POST /api/v1/trends/observations` and the scoring job | §16, §17 |
 | Brief proposal, approval and `briefs:effective` over HTTP | §16 |
-| The outbox worker and queued execution | §6, §18 |
 | Operator console: opportunities, briefs, preview and diff, approvals | §8 |
 | Wiring `effectiveBrief()` into the orchestrator's specialist agents | §4 |
 | RBAC permissions for brief proposal and approval | §16 |
 
-The domain core, the contract, the write-safety path and the resolver are
-built and tested. The surfaces that expose them to a human are not.
+The domain core, the contract and the resolver are built and tested. The
+surfaces that expose them to a human are not, and the write path that would have
+executed an approved action no longer exists — the outbox worker is off this
+list for good rather than pending.

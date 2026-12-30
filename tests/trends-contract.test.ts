@@ -14,16 +14,11 @@ import {
 import {
   BRIEF_CHANNELS,
   CHANNEL_REGISTRY,
-  FieldNotPatchable,
-  V1_FORBIDDEN_FIELDS,
   availableChannels,
   channelRegistration,
   isChannelAvailable,
-  isLiveActionKind,
   planChannels,
-  validatePatchFields,
 } from "@server/ai/trends/channels";
-import { actionKey, canonicalHash, canonicalJson } from "@server/ai/trends/actions";
 
 /**
  * The agent contract. Trend Intelligence §6, §7 and Appendix A.
@@ -238,16 +233,28 @@ describe("the channel registry embeds §7 without cutting it down", () => {
     }
   });
 
-  it("keeps the owned surfaces available, which is what the release gate needs", () => {
-    expect(availableChannels()).toContain("seo");
-    expect(availableChannels()).toContain("owned_placement");
+  it("refuses the owned surfaces, which the release gate leaned on", () => {
+    /*
+     * This case used to read "keeps the owned surfaces available, which is what
+     * the release gate needs", and it was right about the specification: §7's
+     * gate leans on `seo` and `owned_placement` precisely because the platform
+     * owns those pages, so a change to them is reversible without a third party.
+     *
+     * The programme declined the capability anyway and deleted it. Reversible is
+     * not the same as harmless when the reader is looking for an emergency
+     * instruction, and this deployment refuses what the specification permits.
+     */
+    expect(availableChannels()).toEqual([]);
+    expect(channelRegistration("seo").availability).toBe("refused_by_policy");
+    expect(channelRegistration("owned_placement").availability).toBe("refused_by_policy");
   });
 
   it("drops an unavailable channel from the live set without failing the brief", () => {
     const plan = planChannels(["seo", "organic_social", "paid", "lifecycle"]);
-    expect(plan.live).toEqual(["seo"]);
+    // Nothing is live, because nothing publishes.
+    expect(plan.live).toEqual([]);
     expect(plan.draftOnly).toEqual(["organic_social"]);
-    expect(plan.refused.map((r) => r.channel).sort()).toEqual(["lifecycle", "paid"]);
+    expect(plan.refused.map((r) => r.channel).sort()).toEqual(["lifecycle", "paid", "seo"]);
   });
 
   it("produces no draft at all for a refused channel", () => {
@@ -258,52 +265,17 @@ describe("the channel registry embeds §7 without cutting it down", () => {
   });
 });
 
-describe("the field allowlist", () => {
-  it.each([...V1_FORBIDDEN_FIELDS])("refuses %s", (field) => {
-    expect(() => validatePatchFields({ [field]: "x" })).toThrow(FieldNotPatchable);
-  });
+/*
+ * `describe("the field allowlist")` stood here, with the live-versus-draft
+ * split beside it. Both described what a patch to a published page could touch
+ * and which kinds executed rather than drafted. The public-write path has been
+ * deleted, so there is no patch and no live kind; what replaces these cases is
+ * the absence suite in tests/trends-write-safety.test.ts.
+ */
 
-  it("refuses an unknown field", () => {
-    expect(() => validatePatchFields({ invented: "x" })).toThrow(FieldNotPatchable);
-  });
-
-  it("allows the four v1 fields", () => {
-    expect(() =>
-      validatePatchFields({ seo_title: "t", seo_description: "d", body_block: "b", cta_label: "c" }),
-    ).not.toThrow();
-  });
-
-  it("separates live kinds from draft kinds", () => {
-    expect(isLiveActionKind("seo_metadata_patch")).toBe(true);
-    expect(isLiveActionKind("organic_social_draft")).toBe(false);
-  });
-});
-
-describe("the action key is deterministic", () => {
-  const base = {
-    tenantId: "tenant_demo",
-    briefVersion: 3,
-    channel: "seo",
-    actionKind: "seo_metadata_patch" as const,
-    targetId: "page_urgence",
-    baseRevision: "rev-1",
-    patch: { seo_title: "Nouveau titre" },
-  };
-
-  it("gives the same key for the same logical write", () => {
-    expect(actionKey(base)).toBe(actionKey(base));
-  });
-
-  it("changes when the patch changes", () => {
-    expect(actionKey(base)).not.toBe(actionKey({ ...base, patch: { seo_title: "Autre" } }));
-  });
-
-  it("changes when the base revision changes", () => {
-    expect(actionKey(base)).not.toBe(actionKey({ ...base, baseRevision: "rev-2" }));
-  });
-
-  it("hashes independently of key order", () => {
-    expect(canonicalJson({ b: 1, a: 2 })).toBe('{"a":2,"b":1}');
-    expect(canonicalHash({ b: 1, a: 2 })).toBe(canonicalHash({ a: 2, b: 1 }));
-  });
-});
+/*
+ * `describe("the action key is deterministic")` stood here. The key existed so
+ * that a write interrupted mid-flight could be recognised on recovery instead
+ * of being applied twice. With no write to interrupt, the key has nothing to
+ * identify, and canonical hashing went with the module that used it.
+ */

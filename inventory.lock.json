@@ -12,7 +12,6 @@
       "auth_attempts",
       "autosave_drafts",
       "break_glass_access",
-      "brief_actions",
       "brief_outcomes",
       "case_events",
       "cases",
@@ -71,7 +70,7 @@
       "trend_opportunities",
       "users"
     ],
-    "tableCount": 69,
+    "tableCount": 68,
     "enums": {
       "user_role": [
         "citizen",
@@ -493,7 +492,6 @@
         "weather.ts"
       ],
       "trends": [
-        "actions.ts",
         "brief.ts",
         "channels.ts",
         "effective.ts",
@@ -847,6 +845,7 @@
       "trends-contract.test.ts",
       "trends-effective.test.ts",
       "trends-invisibility.test.ts",
+      "trends-measurement.test.ts",
       "trends-scoring.test.ts",
       "trends-sweep.test.ts",
       "trends-write-safety.test.ts",
@@ -856,7 +855,7 @@
       "vulnerabilities.test.ts",
       "zz-pilot.test.ts"
     ],
-    "fileCount": 103
+    "fileCount": 104
   },
   "scripts": {
     "files": [

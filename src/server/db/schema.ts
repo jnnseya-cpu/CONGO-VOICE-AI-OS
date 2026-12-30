@@ -1639,47 +1639,21 @@ export const growthBriefs = pgTable(
   ],
 );
 
-/**
- * A proposed or applied change. §18's state machine, with the two things that
- * make recovery possible stored next to each other: the deterministic action
- * key, and the revision the surface reported after it applied.
+/*
+ * `brief_actions` stood here and has been removed.
+ *
+ * It was the outbox of the public-write path: one row per proposed or applied
+ * patch to a page the platform publishes, with the deterministic action key and
+ * the revision the surface reported back. The programme decided not to have
+ * that capability at all rather than to keep it switched off, so the machinery
+ * that wrote these rows — apply, reconcile, roll back — is gone, and nothing
+ * remains that could ever insert one.
+ *
+ * The table is dropped rather than left empty on purpose. An unused table with a
+ * state machine in its column comments is an invitation: the next person to read
+ * the schema finds a well-designed outbox and wires something to it. See
+ * docs/ai-os/18-trend-intelligence.md.
  */
-export const briefActions = pgTable(
-  "brief_actions",
-  {
-    id: uuid("id").primaryKey().defaultRandom(),
-    tenantId: uuid("tenant_id"),
-    briefUuid: uuid("brief_uuid").references(() => growthBriefs.id),
-    briefId: varchar("brief_id", { length: 128 }).notNull(),
-    briefVersion: integer("brief_version").default(1).notNull(),
-    actionKind: varchar("action_kind", { length: 40 }).notNull(), // seo_metadata_patch | owned_content_patch | seo_page_draft | organic_social_draft
-    channel: varchar("channel", { length: 32 }).notNull(),
-    targetId: varchar("target_id", { length: 160 }),
-    expectedTargetRevision: varchar("expected_target_revision", { length: 64 }),
-    patch: jsonb("patch").$type<Record<string, string>>().default({}).notNull(),
-    previousFields: jsonb("previous_fields").$type<Record<string, string>>(),
-    evidenceIds: jsonb("evidence_ids").$type<string[]>().default([]).notNull(),
-    approvedClaimIds: jsonb("approved_claim_ids").$type<string[]>().default([]).notNull(),
-    /** §18: approval binds to this exact hash; editing invalidates it. */
-    canonicalHash: varchar("canonical_hash", { length: 64 }).notNull(),
-    actionKey: varchar("action_key", { length: 64 }).notNull(),
-    state: varchar("state", { length: 32 }).default("proposed").notNull(),
-    appliedRevision: varchar("applied_revision", { length: 64 }),
-    providerReceipt: varchar("provider_receipt", { length: 120 }),
-    failureReason: text("failure_reason"),
-    actionExpiry: timestamp("action_expiry", { withTimezone: true }).notNull(),
-    /** Author and approver must differ (§16). Both recorded, never inferred. */
-    createdBy: uuid("created_by").notNull(),
-    approvedBy: uuid("approved_by"),
-    approvedAt: timestamp("approved_at", { withTimezone: true }),
-    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
-    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
-  },
-  (t) => [
-    uniqueIndex("brief_actions_key_idx").on(t.tenantId, t.actionKey),
-    index("brief_actions_state_idx").on(t.tenantId, t.state),
-  ],
-);
 
 /**
  * First-party outcomes. §18's native measurement, deduplicated on a
@@ -1691,7 +1665,6 @@ export const briefOutcomes = pgTable(
     id: uuid("id").primaryKey().defaultRandom(),
     tenantId: uuid("tenant_id"),
     briefUuid: uuid("brief_uuid").references(() => growthBriefs.id),
-    actionId: uuid("action_id").references(() => briefActions.id),
     outcomeRef: varchar("outcome_ref", { length: 120 }).notNull(),
     kind: varchar("kind", { length: 24 }).notNull(), // eligible | conversion | guardrail
     name: varchar("name", { length: 80 }).notNull(),
@@ -1709,7 +1682,6 @@ export const briefOutcomes = pgTable(
 export type TrendObservation = typeof trendObservations.$inferSelect;
 export type TrendOpportunity = typeof trendOpportunities.$inferSelect;
 export type GrowthBriefRow = typeof growthBriefs.$inferSelect;
-export type BriefAction = typeof briefActions.$inferSelect;
 export type BriefOutcome = typeof briefOutcomes.$inferSelect;
 
 export type AuthAttempt = typeof authAttempts.$inferSelect;

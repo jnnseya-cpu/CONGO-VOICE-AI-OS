@@ -50,24 +50,34 @@ export interface ChannelRegistration {
 /**
  * What this deployment can and will carry.
  *
- * `owned_placement` is the strongest route here and the one the specification's
- * own release gate leans on: the platform owns its public pages, so an approved
- * change can be applied, measured and rolled back without any third party.
+ * Every channel that publishes is refused, and that is a deletion rather than a
+ * setting. The specification's own release gate leans on `owned_placement` —
+ * the platform owns its public pages, so an approved change could in principle
+ * be applied, measured and rolled back without any third party. The programme
+ * declined the capability all the same.
+ *
+ * The reason is the asymmetry. A silent change to a published page is the one
+ * way an invisible subsystem becomes visible to every citizen at once, `/urgence`
+ * included, and the page a mother reaches at three in the morning is not a
+ * surface to optimise. Held behind a switch, that capability is a configuration
+ * a later operator can reverse without understanding why it was off; removed, it
+ * is a fact. The machinery that applied, reconciled and rolled back a patch has
+ * been deleted outright — see docs/ai-os/18-trend-intelligence.md.
  */
 export const CHANNEL_REGISTRY: readonly ChannelRegistration[] = [
   {
     channel: "seo",
-    availability: "available",
+    availability: "refused_by_policy",
     labelFr: "Référencement des pages publiques",
     reasonFr:
-      "La plateforme possède ses pages publiques et ses articles ; une modification approuvée est réversible et mesurable.",
+      "Refusé : aucune page publiée n'est modifiée automatiquement. Une page que la plateforme possède reste écrite et relue par une personne ; le mécanisme d'application de correctifs a été supprimé du code.",
   },
   {
     channel: "owned_placement",
-    availability: "available",
+    availability: "refused_by_policy",
     labelFr: "Emplacements sur les surfaces propres",
     reasonFr:
-      "Bandeaux et appels à l'action sur les pages de la plateforme, derrière un indicateur réversible.",
+      "Refusé : aucun bandeau ni appel à l'action n'est posé automatiquement sur une surface vue par un citoyen, y compris derrière un indicateur réversible.",
   },
   {
     channel: "organic_social",
@@ -172,69 +182,18 @@ export function planChannels(requested: readonly BriefChannel[]): ChannelPlan {
 }
 
 /**
- * §18: v1 live execution supports only these two kinds; the others are drafts.
+ * What an approved action may produce: a draft, and nothing else.
  *
- * Deliberately narrow. The platform's own rule is that nothing citizen-facing
- * changes without a human, and these two are the only reversible writes on a
- * surface the platform itself owns.
- */
-export const LIVE_ACTION_KINDS = ["seo_metadata_patch", "owned_content_patch"] as const;
-export const DRAFT_ACTION_KINDS = ["seo_page_draft", "organic_social_draft"] as const;
-
-export type ActionKind =
-  | (typeof LIVE_ACTION_KINDS)[number]
-  | (typeof DRAFT_ACTION_KINDS)[number];
-
-export function isLiveActionKind(kind: ActionKind): boolean {
-  return (LIVE_ACTION_KINDS as readonly string[]).includes(kind);
-}
-
-/**
- * §18's typed field allowlist.
+ * `LIVE_ACTION_KINDS` stood here — `seo_metadata_patch` and
+ * `owned_content_patch`, the two reversible writes on a surface the platform
+ * owns. Both are gone with the channels that carried them. A draft is the whole
+ * output of this engine now: a human reads it, and a human publishes it or does
+ * not.
  *
- * `V1_FORBIDDEN_FIELDS` is named rather than merely omitted so a reviewer can
- * see what is deliberately out of reach: a redirect or a canonical change made
- * automatically could remove a page a citizen reaches in an emergency.
+ * `seo_page_draft` went too. A refused channel produces no draft at all, because
+ * a draft implies an intention to send.
  */
-export const V1_PATCHABLE_FIELDS = [
-  "seo_title",
-  "seo_description",
-  "body_block",
-  "cta_label",
-] as const;
+export const DRAFT_ACTION_KINDS = ["organic_social_draft"] as const;
 
-export const V1_FORBIDDEN_FIELDS = [
-  "url",
-  "slug",
-  "canonical",
-  "redirects",
-  "robots",
-  "noindex",
-  "structured_data",
-  "permissions",
-  "template",
-  "script",
-] as const;
+export type ActionKind = (typeof DRAFT_ACTION_KINDS)[number];
 
-export type PatchableField = (typeof V1_PATCHABLE_FIELDS)[number];
-
-export class FieldNotPatchable extends Error {
-  constructor(field: string, reason: string) {
-    super(`Champ « ${field} » non modifiable automatiquement : ${reason}`);
-    this.name = "FieldNotPatchable";
-  }
-}
-
-export function validatePatchFields(fields: Record<string, string>): void {
-  for (const name of Object.keys(fields)) {
-    if ((V1_FORBIDDEN_FIELDS as readonly string[]).includes(name)) {
-      throw new FieldNotPatchable(
-        name,
-        "hors du périmètre de l'automatisation v1 ; seul un éditeur peut le changer",
-      );
-    }
-    if (!(V1_PATCHABLE_FIELDS as readonly string[]).includes(name)) {
-      throw new FieldNotPatchable(name, "ne figure pas dans la liste des champs autorisés");
-    }
-  }
-}
